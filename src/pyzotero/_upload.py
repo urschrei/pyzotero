@@ -105,11 +105,21 @@ class Zupload:
         whose ``filename`` contains a directory path ("Stored-file filename
         cannot contain a directory path"), so the outgoing copy contains the
         basename only. See #341.
+
+        The local API applies an item's properties in the order they occur,
+        and rejects a ``filename`` that occurs before ``linkMode``. It also
+        rejects an item without ``itemType``. Thus the outgoing copy starts
+        with ``itemType`` (``"attachment"`` if not given) and ``linkMode``.
+        See #409.
         """
-        filename = item.get("filename")
-        if not filename:
-            return item
-        return {**item, "filename": Path(filename).name}
+        out = {"itemType": item.get("itemType", "attachment")}
+        if "linkMode" in item:
+            out["linkMode"] = item["linkMode"]
+        # update() keeps the position of keys that are already present
+        out.update(item)
+        if filename := out.get("filename"):
+            out["filename"] = Path(filename).name
+        return out
 
     def _create_prelim(self) -> dict | None:
         """Step 0: Register intent to upload files."""
