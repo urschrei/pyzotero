@@ -1292,8 +1292,8 @@ Local API keys
 Local API keys are unrelated to zotero.org API keys: they are granted by the running
 Zotero application itself, and only with the user's consent. Requesting one makes
 Zotero display a dialog offering three choices. "Allow" grants a **single-use** key:
-the first successful write consumes it, and the next write fails with
-:py:class:`LocalAPIKeyRequiredError`. "Always Allow" grants a persistent key, which
+the first write request that sends it consumes it, even if that write then fails, and
+the next write fails with :py:class:`LocalAPIKeyRequiredError`. "Always Allow" grants a persistent key, which
 the caller may store and reuse across sessions. "Deny" raises
 :py:class:`LocalAPIDeniedError`.
 
@@ -1340,7 +1340,7 @@ How to keep write access across sessions
 How to recover from a consumed or revoked key
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A single-use key is consumed by the first successful write, and the user can revoke a
+A single-use key is consumed by the first write request that sends it, and the user can revoke a
 persistent key in Zotero's settings. In both cases the next write raises
 :py:class:`LocalAPIKeyRequiredError`. Catch it and re-authorise:
 
@@ -1404,7 +1404,7 @@ Reference
         :rtype: dict containing a ``key`` string and a ``remember`` boolean
 
         ``remember`` is ``True`` only for a persistent key; a single-use key must be
-        replaced by a further call once a write has consumed it.
+        replaced by a further call after one write request.
 
         Raises :py:class:`LocalAPIDeniedError` if the user denies the request. Zotero
         rate-limits this endpoint, so it must not be called in a retry loop.

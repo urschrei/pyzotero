@@ -340,8 +340,9 @@ class Zotero:
         Returns:
             The server's response: a dict with a ``key`` str and a
             ``remember`` bool. If ``remember`` is False, the key is valid for
-            one write only: the first successful write uses it, and the write
-            that follows raises :class:`LocalAPIKeyRequiredError`. Then you
+            one write request only: the first write request that sends it
+            uses it, even if the write then fails, and the write that follows
+            raises :class:`LocalAPIKeyRequiredError`. Then you
             must call this method again. If ``remember`` is True, you can
             store the key and give it to ``Zotero()`` as the
             ``local_api_key`` argument on a later run.
