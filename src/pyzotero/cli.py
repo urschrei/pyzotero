@@ -590,7 +590,7 @@ def authorize(ctx: Any, app_name: str, no_store: bool) -> None:
     click.echo(f"Server ID: {zot.server_id}")
     if not result["remember"]:
         click.echo(
-            "\nThis key is single-use: the first successful write consumes it.\n"
+            "\nThis key is single-use: the first write request consumes it.\n"
             "Re-run and choose 'Always Allow' if you need a persistent key.",
             err=True,
         )
