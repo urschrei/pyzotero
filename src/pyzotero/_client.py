@@ -93,6 +93,8 @@ class Zotero:
         self._server_id: str | None = server_id
         self.local_api_key: str | None = local_api_key
         """The key that permits local API writes. See :meth:`authorize_local`."""
+        # A key from authorize_local() that permits one write request only
+        self._single_use_key: str | None = None
         if library_id is not None and library_type:
             self.library_id = library_id
             # library_type determines whether query begins w. /users or /groups
@@ -382,7 +384,29 @@ class Zotero:
         self._post_check(req)
         authorised = req.json()
         self.local_api_key = authorised["key"]
+        self._single_use_key = None if authorised.get("remember") else authorised["key"]
         return authorised
+
+    def _require_reusable_key(self, operation: str) -> None:
+        """Raise if the operation can need more write requests than the key permits.
+
+        A single-use local API key permits one write request. An operation
+        that needs more stops after its first request, and can leave partial
+        data in the library: for example, an attachment item without its
+        file. Only a key from :meth:`authorize_local` is known to be
+        single-use, so a key given to the constructor is not checked.
+        """
+        if (
+            self.local
+            and self.local_api_key is not None
+            and self.local_api_key == self._single_use_key
+        ):
+            msg = (
+                f"{operation} can need more than one write request, but the local "
+                "API key is single-use, and the first write request consumes it. "
+                "Call authorize_local() again and choose 'Always Allow'."
+            )
+            raise ze.LocalAPIKeyRequiredError(msg)
 
     def _check_for_component(self, url: str | None, component: str) -> bool:
         """Check a url path query fragment for a specific query parameter."""
@@ -1506,6 +1530,8 @@ class Zotero:
         their own version. Thus only payloads that the caller makes by hand
         need ``last_modified``.
         """
+        if len(payload) > DEFAULT_NUM_ITEMS:
+            self._require_reusable_key(f"Writing {len(payload)} objects")
         to_send = [self.check_items([p])[0] for p in payload]
         url = build_url(
             self.endpoint,
