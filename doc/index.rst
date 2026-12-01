@@ -595,7 +595,7 @@ The local API reuses several status codes for more than one condition, so Pyzote
 inspects the response body and raises a more specific exception. Each subclasses the
 exception the status code alone would have produced, so existing handlers are unaffected:
 
-    * :py:class:`LocalAPIKeyRequiredError` (401, subclasses ``UserNotAuthorisedError``): no valid local API key. Call :py:meth:`Zotero.authorize_local()`.
+    * :py:class:`LocalAPIKeyRequiredError` (401, subclasses ``UserNotAuthorisedError``): no valid local API key, or a single-use key for an operation that sends more than one write request. Call :py:meth:`Zotero.authorize_local()`.
     * :py:class:`LocalAPIDeniedError` (403, subclasses ``UserNotAuthorisedError``): the user denied an authorisation request.
     * :py:class:`ServerIDMismatchError` (412, subclasses ``PreConditionFailedError``): the request reached a different Zotero instance or database.
     * :py:class:`ServerIDRequiredError` (428, subclasses ``PreConditionRequiredError``): a local write carried no ``Zotero-Server-ID`` header.
@@ -1296,6 +1296,13 @@ the first write request that sends it consumes it, even if that write then fails
 the next write fails with :py:class:`LocalAPIKeyRequiredError`. "Always Allow" grants a persistent key, which
 the caller may store and reuse across sessions. "Deny" raises
 :py:class:`LocalAPIDeniedError`.
+
+Some operations send more than one write request: a file upload with
+:py:meth:`Zotero.upload_attachments()`, :py:meth:`Zotero.attachment_simple()` or
+:py:meth:`Zotero.attachment_both()`, and an update of more than 50 objects. A single-use key
+cannot complete these operations. If the key came from :py:meth:`Zotero.authorize_local()`
+and is single-use, these methods raise :py:class:`LocalAPIKeyRequiredError` before they
+send a request.
 
 .. _localapi-howto:
 

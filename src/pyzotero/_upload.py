@@ -303,6 +303,7 @@ class Zupload:
         Entries the server rejected at step 0 are returned under ``failure``
         with the server's reason attached as an ``error`` key.
         """
+        self.zinstance._require_reusable_key("An attachment upload")
         result: dict[str, list] = {"success": [], "failure": [], "unchanged": []}
         prelim = self._create_prelim()
         rejected = prelim.get("failed") or {} if prelim else {}

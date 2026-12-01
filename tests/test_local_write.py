@@ -195,6 +195,43 @@ class AuthorizeLocalTests(unittest.TestCase):
         self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
         self.assertFalse(self.zot.authorize_local("Pyzotero test")["remember"])
 
+    def test_single_use_key_refuses_upload_before_sending(self):
+        """An upload needs several write requests; one key permits one"""
+        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
+        self.zot.authorize_local("Pyzotero test")
+        sent = len(self.mock.requests)
+        with self.assertRaises(ze.LocalAPIKeyRequiredError) as caught:
+            self.zot.upload_attachments([{"filename": __file__}])
+        self.assertIn("Always Allow", str(caught.exception))
+        self.assertEqual(len(self.mock.requests), sent)
+
+    def test_single_use_key_refuses_multi_chunk_update(self):
+        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
+        self.zot.authorize_local("Pyzotero test")
+        sent = len(self.mock.requests)
+        payload = [{"key": f"KEY{i}", "version": 1} for i in range(51)]
+        with self.assertRaises(ze.LocalAPIKeyRequiredError):
+            self.zot.update_items(payload)
+        self.assertEqual(len(self.mock.requests), sent)
+
+    def test_single_use_key_permits_single_request_update(self):
+        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
+        self.mock.register("GET", f"{LOCAL}/itemFields", body="[]")
+        self.mock.register("POST", f"{LOCAL}/users/0/items", body="{}")
+        self.zot.authorize_local("Pyzotero test")
+        self.assertTrue(self.zot.update_items([{"key": "KEY", "version": 1}]))
+
+    def test_persistent_key_permits_upload(self):
+        self.register_authorize(json.dumps({"key": "abc123", "remember": True}))
+        self.zot.authorize_local("Pyzotero test")
+        self.zot._require_reusable_key("An attachment upload")
+
+    def test_replacing_a_single_use_key_lifts_the_check(self):
+        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
+        self.zot.authorize_local("Pyzotero test")
+        self.zot.local_api_key = "stored-persistent-key"
+        self.zot._require_reusable_key("An attachment upload")
+
     def test_denial_raises(self):
         self.register_authorize(json.dumps({"denied": True}), status=403)
         with self.assertRaises(ze.LocalAPIDeniedError):

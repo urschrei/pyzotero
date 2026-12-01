@@ -46,8 +46,11 @@ class LocalAPIKeyRequiredError(UserNotAuthorisedError):
     Local API keys have no relation to zotero.org API keys. A key that the
     user grants with "Allow", not "Always Allow", is valid for one write request
     only: the first write request that sends it uses it, even if the write then
-    fails. Call ``Zotero.authorize_local()`` to
-    get a new key.
+    fails. Call ``Zotero.authorize_local()`` to get a new key.
+
+    Pyzotero also raises this error before it sends a request if a key from
+    ``Zotero.authorize_local()`` is single-use and the operation can need more
+    than one write request.
     """
 
 
