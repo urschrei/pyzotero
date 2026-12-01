@@ -521,6 +521,45 @@ class ItemTemplateTests(unittest.TestCase):
         with self.assertRaises(ze.ResourceNotFoundError):
             zot.item_template("book")
 
+    def test_local_attachment_simple_needs_no_template_endpoint(self):
+        """attachment_simple() builds its template locally (#409)"""
+        mock = MockClient()
+        mock.register(
+            "POST",
+            f"{LOCAL}/users/0/items",
+            json.dumps({"success": {"0": "ITEMKEY"}, "failed": {}}),
+        )
+        zot = local_zotero(mock, server_id=SERVER_ID, local_api_key="abc123")
+        with (
+            patch.object(
+                z.Zupload,
+                "_get_auth",
+                return_value={
+                    "url": f"{LOCAL}/local/uploads/UPLOADKEY",
+                    "params": {},
+                    "uploadKey": "UPLOADKEY",
+                },
+            ),
+            patch.object(z.Zupload, "_upload_file", return_value=None),
+        ):
+            result = zot.attachment_simple([__file__], parentid="PARENT")
+        self.assertEqual(len(result["success"]), 1)
+        self.assertEqual(
+            [(r.method, r.url) for r in mock.latest_requests()],
+            [("POST", f"{LOCAL}/users/0/items")],
+        )
+        sent = json.loads(mock.last_request().body)[0]
+        self.assertEqual(list(sent)[:2], ["itemType", "linkMode"])
+        self.assertEqual(sent["linkMode"], "imported_file")
+        self.assertEqual(sent["title"], Path(__file__).name)
+        self.assertEqual(sent["parentItem"], "PARENT")
+
+    def test_local_attachment_templates_are_independent(self):
+        zot = local_zotero(MockClient())
+        first = zot._attachment_template("imported_file")
+        first["tags"].append({"tag": "x"})
+        self.assertEqual(zot._attachment_template("imported_file")["tags"], [])
+
 
 class HelperTests(unittest.TestCase):
     """get_zotero_client() can build a write-capable client."""

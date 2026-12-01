@@ -1066,12 +1066,12 @@ class Zotero:
             # not have /items/new. Thus there is no fallback here.
             msg = (
                 "The local Zotero API doesn't implement the /items/new "
-                "template endpoint, so item_template() (and the "
-                "attachment_simple() / attachment_both() methods that rely on "
-                "it) are unavailable in local mode. Build the item dict "
-                "directly and pass it to create_items(), or to "
-                "upload_attachments() for a file attachment. Item types and "
-                "fields are available via item_types() and item_type_fields()."
+                "template endpoint, so item_template() is unavailable in "
+                "local mode. Build the item dict directly and pass it to "
+                "create_items(). For a file attachment, use "
+                "attachment_simple(), attachment_both() or "
+                "upload_attachments(). Item types and fields are available "
+                "via item_types() and item_type_fields()."
             )
             raise ze.CallDoesNotExistError(msg) from None
         return self._cache(retrieved, template_name)
@@ -1080,7 +1080,27 @@ class Zotero:
         """Return a new attachment template of the required type.
 
         Types: imported_file, imported_url, linked_file, linked_url
+
+        The local API does not implement /items/new. For imported_file, which
+        attachment_simple() and attachment_both() use, local mode returns a
+        copy of the template that the web API supplies. See #409.
         """
+        if self.local and attachment_type == "imported_file":
+            return {
+                "itemType": "attachment",
+                "linkMode": "imported_file",
+                "title": "",
+                "accessDate": "",
+                "note": "",
+                "tags": [],
+                "collections": [],
+                "relations": {},
+                "contentType": "",
+                "charset": "",
+                "filename": "",
+                "md5": None,
+                "mtime": None,
+            }
         return self.item_template("attachment", linkmode=attachment_type)
 
     def _attachment(
