@@ -346,6 +346,39 @@ class UploadTests(unittest.TestCase):
         # mimetypes finds no charset; send it empty, as before
         self.assertEqual(fields["charset"], [""])
 
+    def test_new_attachment_sends_link_mode_before_filename(self):
+        """The local API rejects a filename that occurs before linkMode (#409)"""
+        mock = MockClient()
+        mock.register(
+            "POST",
+            f"{LOCAL}/users/0/items",
+            json.dumps({"success": {"0": "ITEMKEY"}, "failed": {}}),
+        )
+        zot = local_zotero(mock, server_id=SERVER_ID, local_api_key="abc123")
+        payload = [
+            {
+                "title": "test",
+                "filename": __file__,
+                "contentType": "text/x-python",
+                "linkMode": "imported_file",
+            }
+        ]
+        z.Zupload(zot, payload)._create_prelim()
+        sent = json.loads(mock.last_request().body)[0]
+        self.assertEqual(list(sent)[:2], ["itemType", "linkMode"])
+        self.assertEqual(sent["itemType"], "attachment")
+        self.assertEqual(sent["filename"], Path(__file__).name)
+
+    def test_outgoing_keeps_given_item_type(self):
+        sent = z.Zupload._outgoing({"filename": "a.pdf", "itemType": "attachment"})
+        self.assertEqual(list(sent), ["itemType", "filename"])
+        self.assertEqual(sent["itemType"], "attachment")
+
+    def test_outgoing_does_not_change_the_callers_dict(self):
+        item = {"filename": "docs/a.pdf", "linkMode": "imported_file"}
+        z.Zupload._outgoing(item)
+        self.assertEqual(item, {"filename": "docs/a.pdf", "linkMode": "imported_file"})
+
     def test_upload_step_two_stays_bare_for_web(self):
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
