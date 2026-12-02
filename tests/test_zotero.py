@@ -675,7 +675,7 @@ class ZoteroTests(unittest.TestCase):
         )
         # now let's test something
         resp = zot.create_collections([{"name": "foo", "key": "ABC123"}])
-        self.assertTrue("ABC123", resp["success"]["0"])
+        self.assertEqual(resp["success"]["0"], "ABC123")
         request = mock.last_request()
         self.assertFalse("If-Unmodified-Since-Version" in request.headers)
         self.assertEqual(request.headers["Content-Type"], "application/json")
