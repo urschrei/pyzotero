@@ -127,7 +127,7 @@ def retrieve(func: Callable[..., str]) -> Callable[..., Any]:
 
         func's return value is part of a URI, and it's this
         which is intercepted and passed to _retrieve_data:
-        '/users/123/items?key=abc123'
+        '/users/123/items'
         """
         if kwargs:
             self.add_parameters(**kwargs)
