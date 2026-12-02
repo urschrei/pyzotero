@@ -1,6 +1,6 @@
 # This is a modified version of httpx2_file:
-# The aiofiles dependency has been removed by modifying the async functionality to use
-# asyncio instead. A specific test for this modification can be found in tests/test_async.py
+# The async client and transport have been removed. Tests for this module are in
+# tests/test_filetransport.py
 # https://github.com/nuno-andre/httpx2-file
 
 
@@ -32,20 +32,15 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
 import httpx2
 from httpx2 import (
-    AsyncBaseTransport,
     BaseTransport,
     ByteStream,
     Request,
     Response,
-)
-from httpx2 import (
-    AsyncClient as _AsyncClient,
 )
 from httpx2 import (
     Client as _Client,
@@ -66,7 +61,7 @@ httpx2.URL.is_relative_url = property(is_relative_url)
 httpx2.URL.is_absolute_url = property(is_absolute_url)
 
 
-class FileTransport(AsyncBaseTransport, BaseTransport):
+class FileTransport(BaseTransport):
     def _handle(self, request: Request) -> tuple[int | None, httpx2.Headers]:
         if request.url.host and request.url.host != "localhost":
             raise NotImplementedError("Only local paths are allowed")
@@ -113,24 +108,6 @@ class FileTransport(AsyncBaseTransport, BaseTransport):
                 headers["Content-Length"] = str(len(content))
         return self._build_response(status, headers, stream)
 
-    async def handle_async_request(self, request: Request) -> Response:
-        status, headers = self._handle(request)
-        stream = None
-        if not status:
-            ospath = self._resolve_path(request)
-            try:
-                loop = asyncio.get_event_loop()
-                content = await loop.run_in_executor(None, ospath.read_bytes)
-                status = 200
-            except FileNotFoundError:
-                status = 404
-            except PermissionError:
-                status = 403
-            else:
-                stream = ByteStream(content)
-                headers["Content-Length"] = str(len(content))
-        return self._build_response(status, headers, stream)
-
 
 class Client(_Client):
     def __init__(self, **kwargs: Any) -> None:
@@ -141,13 +118,4 @@ class Client(_Client):
         self._mounts.update({URLPattern(protocol): transport})
 
 
-class AsyncClient(_AsyncClient):
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.mount("file://", FileTransport())
-
-    def mount(self, protocol: str, transport: AsyncBaseTransport) -> None:
-        self._mounts.update({URLPattern(protocol): transport})
-
-
-__all__ = ["AsyncClient", "Client", "FileTransport"]
+__all__ = ["Client", "FileTransport"]

@@ -47,7 +47,6 @@ pyzotero-mcp = "pyzotero._entry:mcp"
 dev = [
     "pytest >= 8.4.2",
     "ipython",
-    "pytest-asyncio",
     "pytest-cov>=6.0.0",
 ]
 doc = [
@@ -74,8 +73,6 @@ addopts = [
 testpaths = [
     "tests",
 ]
-asyncio_mode = "strict"
-asyncio_default_fixture_loop_scope = "function"
 
 
 [tool.ruff]
