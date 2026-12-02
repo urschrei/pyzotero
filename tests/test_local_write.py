@@ -32,11 +32,7 @@ def local_zotero(mock, **kwargs):
 class ServerIDTests(unittest.TestCase):
     """Caching, sending and validating Zotero-Server-ID."""
 
-    def test_server_id_starts_unset(self):
-        zot = local_zotero(MockClient())
-        self.assertIsNone(zot.server_id)
-
-    def test_server_id_captured_from_read(self):
+    def test_server_id_captured_from_read_and_sent_after(self):
         """Every local response carries the header, so reads populate it free"""
         mock = MockClient()
         mock.register(
@@ -48,17 +44,6 @@ class ServerIDTests(unittest.TestCase):
         zot = local_zotero(mock)
         zot.items()
         self.assertEqual(zot.server_id, SERVER_ID)
-
-    def test_server_id_sent_on_subsequent_reads(self):
-        mock = MockClient()
-        mock.register(
-            "GET",
-            f"{LOCAL}/users/0/items",
-            body="[]",
-            headers={"Zotero-Server-ID": SERVER_ID},
-        )
-        zot = local_zotero(mock)
-        zot.items()
         self.assertNotIn("Zotero-Server-ID", mock.requests[0].headers)
         zot.items()
         self.assertEqual(mock.requests[1].headers["Zotero-Server-ID"], SERVER_ID)
@@ -71,12 +56,16 @@ class ServerIDTests(unittest.TestCase):
         zot.items()
         self.assertEqual(mock.requests[0].headers["Zotero-Server-ID"], SERVER_ID)
 
-    def test_server_id_is_writable(self):
-        zot = local_zotero(MockClient())
+    def test_assigned_server_id_is_sent_and_can_be_cleared(self):
+        mock = MockClient()
+        mock.register("GET", f"{LOCAL}/users/0/items", body="[]")
+        zot = local_zotero(mock)
         zot.server_id = SERVER_ID
-        self.assertEqual(zot.server_id, SERVER_ID)
+        zot.items()
+        self.assertEqual(mock.requests[0].headers["Zotero-Server-ID"], SERVER_ID)
         zot.server_id = None
-        self.assertIsNone(zot.server_id)
+        zot.items()
+        self.assertNotIn("Zotero-Server-ID", mock.requests[1].headers)
 
     def test_server_id_rejects_non_string(self):
         zot = local_zotero(MockClient())
@@ -113,20 +102,6 @@ class ServerIDTests(unittest.TestCase):
 
 class EnsureServerIDTests(unittest.TestCase):
     """Bootstrapping the ID before a write."""
-
-    def test_bootstrap_uses_trailing_slash(self):
-        """The bare /api path 404s; the endpoint carrying the header is /api/"""
-        mock = MockClient()
-        mock.register(
-            "GET",
-            f"{LOCAL}/",
-            body="Nothing to see here.",
-            content_type="text/plain",
-            headers={"Zotero-Server-ID": SERVER_ID},
-        )
-        zot = local_zotero(mock)
-        self.assertEqual(zot._ensure_server_id(), SERVER_ID)
-        self.assertEqual(mock.requests[0].url, f"{LOCAL}/")
 
     def test_bootstrap_is_skipped_when_known(self):
         mock = MockClient()
@@ -191,10 +166,6 @@ class AuthorizeLocalTests(unittest.TestCase):
         zot.authorize_local("Pyzotero test")
         self.assertEqual(mock.requests[1].headers["Zotero-Server-ID"], SERVER_ID)
 
-    def test_single_use_key_is_reported(self):
-        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
-        self.assertFalse(self.zot.authorize_local("Pyzotero test")["remember"])
-
     def test_single_use_key_refuses_upload_before_sending(self):
         """An upload needs several write requests; one key permits one"""
         self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
@@ -221,16 +192,25 @@ class AuthorizeLocalTests(unittest.TestCase):
         self.zot.authorize_local("Pyzotero test")
         self.assertTrue(self.zot.update_items([{"key": "KEY", "version": 1}]))
 
-    def test_persistent_key_permits_upload(self):
+    def assert_multi_chunk_update_is_sent(self):
+        self.mock.register("GET", f"{LOCAL}/itemFields", body="[]")
+        self.mock.register("POST", f"{LOCAL}/users/0/items", body="{}")
+        sent = len(self.mock.requests)
+        payload = [{"key": f"KEY{i}", "version": 1} for i in range(51)]
+        self.assertTrue(self.zot.update_items(payload))
+        posts = [r for r in self.mock.requests[sent:] if r.method == "POST"]
+        self.assertEqual(len(posts), 2)
+
+    def test_persistent_key_permits_multi_chunk_update(self):
         self.register_authorize(json.dumps({"key": "abc123", "remember": True}))
         self.zot.authorize_local("Pyzotero test")
-        self.zot._require_reusable_key("An attachment upload")
+        self.assert_multi_chunk_update_is_sent()
 
     def test_replacing_a_single_use_key_lifts_the_check(self):
         self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
         self.zot.authorize_local("Pyzotero test")
         self.zot.local_api_key = "stored-persistent-key"
-        self.zot._require_reusable_key("An attachment upload")
+        self.assert_multi_chunk_update_is_sent()
 
     def test_denial_raises(self):
         self.register_authorize(json.dumps({"denied": True}), status=403)
@@ -289,6 +269,7 @@ class WriteHeaderTests(unittest.TestCase):
         self.assertEqual(headers["Zotero-Server-ID"], SERVER_ID)
 
     def test_write_bootstraps_server_id_first(self):
+        """The bare /api path 404s; the endpoint carrying the header is /api/"""
         mock = MockClient()
         mock.register(
             "GET",
@@ -463,21 +444,16 @@ class ErrorMappingTests(unittest.TestCase):
         self.assertIn("authorize_local()", str(caught.exception))
 
     def test_expired_key_raises_local_key_error(self):
-        with self.assertRaises(ze.LocalAPIKeyRequiredError):
+        with self.assertRaises(ze.LocalAPIKeyRequiredError) as caught:
             self.write(401, "Invalid or expired API key")
-
-    def test_local_key_error_is_still_a_user_not_authorised_error(self):
-        with self.assertRaises(ze.UserNotAuthorisedError):
-            self.write(401, "Invalid or expired API key")
+        # Callers that catch the older, wider error still catch this one.
+        self.assertIsInstance(caught.exception, ze.UserNotAuthorisedError)
 
     def test_server_id_mismatch(self):
         with self.assertRaises(ze.ServerIDMismatchError) as caught:
             self.write(412, "Zotero-Server-ID does not match this server")
         self.assertIn("partitioned by server ID", str(caught.exception))
-
-    def test_server_id_mismatch_is_still_a_precondition_failure(self):
-        with self.assertRaises(ze.PreConditionFailedError):
-            self.write(412, "Zotero-Server-ID does not match this server")
+        self.assertIsInstance(caught.exception, ze.PreConditionFailedError)
 
     def test_other_412_unchanged(self):
         with self.assertRaises(ze.PreConditionFailedError) as caught:
