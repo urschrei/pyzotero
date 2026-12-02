@@ -28,7 +28,6 @@ from urllib.parse import (
 )
 
 import httpx2
-import whenever
 
 import pyzotero as pz
 
@@ -461,14 +460,8 @@ class Zotero:
         return _headers
 
     def _cache(self, response: httpx2.Response, key: str) -> Any:
-        """Add a retrieved template to the cache for 304 checking.
-
-        Accepts a dict and key name, adds the retrieval time, and adds both
-        to self.templates as a new dict using the specified key.
-        """
-        # cache template and retrieval time for subsequent calls
-        thetime = whenever.ZonedDateTime.now("Europe/London").to_stdlib()
-        self.templates[key] = {"tmplt": response.json(), "updated": thetime}
+        """Add a retrieved template to the cache with its retrieval time."""
+        self.templates[key] = {"tmplt": response.json(), "updated": time.monotonic()}
         return copy.deepcopy(response.json())
 
     @cleanwrap
@@ -583,46 +576,17 @@ class Zotero:
         else:
             return extracted
 
-    def _updated(
-        self, url: str, payload: dict[str, Any], template: str | None = None
-    ) -> bool:
-        """Call to see if a template request returns 304.
+    def _cached_template(self, key: str) -> Any:
+        """Return a copy of a cached template, or None.
 
-        Accepts:
-        - a string to combine with the API endpoint
-        - a dict of format values, in case they're required by 'url'
-        - a template name to check for
-
-        As per the API docs, a template less than 1 hour old is
-        assumed to be fresh, and will immediately return False if found.
+        The API docs tell clients to keep type and field data for about one
+        hour. The server does not support conditional requests for these
+        endpoints, so an older entry is fetched again.
         """
-        # If the template is more than an hour old, try a 304
-        if template is None:
-            return False
-        if (
-            abs(
-                whenever.ZonedDateTime.now("Europe/London").to_stdlib()
-                - self.templates[template]["updated"],
-            ).seconds
-            > ONE_HOUR
-        ):
-            query = build_url(
-                self.endpoint,
-                url.format(u=self.library_id, t=self.library_type, **payload),
-            )
-            headers = {
-                "If-Modified-Since": payload["updated"].strftime(
-                    "%a, %d %b %Y %H:%M:%S %Z",
-                ),
-                **self._local_headers(),
-            }
-            # perform the request, and check whether the response returns 304
-            self._check_backoff()
-            req = self._send("GET", query, headers=headers)
-            self._post_check(req)
-            return req.status_code == httpx2.codes.NOT_MODIFIED
-        # Still plenty of life left in't
-        return False
+        entry = self.templates.get(key)
+        if entry is None or time.monotonic() - entry["updated"] > ONE_HOUR:
+            return None
+        return copy.deepcopy(entry["tmplt"])
 
     def add_parameters(self, **params: Any) -> None:
         """Add URL parameters.
@@ -1065,19 +1029,15 @@ class Zotero:
     # The following methods are Write API calls
     def item_template(self, itemtype: str, linkmode: str | None = None) -> Any:
         """Get a template for a new item."""
-        # if we have a template and it hasn't been updated since we stored it
         template_name = f"item_template_{itemtype}_{linkmode or ''}"
+        cached = self._cached_template(template_name)
+        if cached is not None:
+            return cached
         params: dict[str, Any] = {"itemType": itemtype}
         # Set linkMode parameter for API request if itemtype is attachment
         if itemtype == "attachment":
             params["linkMode"] = linkmode
         query_string = "/items/new"
-        if self.templates.get(template_name) and not self._updated(
-            query_string,
-            self.templates[template_name],
-            template_name,
-        ):
-            return copy.deepcopy(self.templates[template_name]["tmplt"])
         # otherwise perform a normal request and cache the response.
         # The parameters are passed per-request rather than via
         # add_parameters(), which would leave them on the client and leak
