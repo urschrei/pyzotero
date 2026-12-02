@@ -46,12 +46,10 @@ pyzotero-mcp = "pyzotero._entry:mcp"
 [dependency-groups]
 dev = [
     "pytest >= 8.4.2",
-    "pytz>=2025.2",
     "python-dateutil",
     "ipython",
     "pytest-asyncio",
     "pytest-cov>=6.0.0",
-    "tzdata>=2025.2",
 ]
 doc = [
     "sphinx",
