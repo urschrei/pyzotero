@@ -597,6 +597,19 @@ class ItemTemplateTests(unittest.TestCase):
         first["tags"].append({"tag": "x"})
         self.assertEqual(zot._attachment_template("imported_file")["tags"], [])
 
+    def test_attachments_in_one_call_are_independent(self):
+        zot = local_zotero(MockClient())
+        for method, files in (
+            (zot.attachment_simple, ["a.pdf", "b.pdf"]),
+            (zot.attachment_both, [("A", "a.pdf"), ("B", "b.pdf")]),
+        ):
+            with self.subTest(method=method.__name__):
+                with patch.object(zot, "_attachment") as attach:
+                    method(files)
+                first, second = attach.call_args.args[0]
+                first["tags"].append({"tag": "x"})
+                self.assertEqual(second["tags"], [])
+
 
 class HelperTests(unittest.TestCase):
     """get_zotero_client() can build a write-capable client."""
