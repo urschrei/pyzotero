@@ -80,12 +80,20 @@ class MockRoute:
     headers: dict[str, str] = field(default_factory=dict)
 
     def matches(self, request: httpx2.Request) -> bool:
-        """Check if this route matches the request."""
+        """Check if this route matches the request.
+
+        Each query parameter in the route must occur in the request with the
+        same value. The request can have more parameters than the route.
+        """
         if request.method != self.method:
             return False
-        request_url = str(request.url).split("?")[0]
-        route_url = self.url.split("?")[0]
-        return request_url == route_url
+        request_url, _, request_query = str(request.url).partition("?")
+        route_url, _, route_query = self.url.partition("?")
+        if request_url != route_url:
+            return False
+        requested = parse_qs(request_query, keep_blank_values=True)
+        wanted = parse_qs(route_query, keep_blank_values=True)
+        return all(requested.get(key) == values for key, values in wanted.items())
 
     def respond(
         self, request: httpx2.Request, recorded: RecordedRequest

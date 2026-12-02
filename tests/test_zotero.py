@@ -393,7 +393,7 @@ class ZoteroTests(unittest.TestCase):
             content_type="application/json",
             body=self.tags_doc,
         )
-        tags_data = zot.tags()
+        tags_data = zot.tags(limit=1)
         self.assertEqual("Community / Economic Development", tags_data[0])
 
     def testUrlBuild(self):
@@ -429,7 +429,7 @@ class ZoteroTests(unittest.TestCase):
                 "Link": '<https://api.zotero.org/users/436/items/top?limit=1&start=1>; rel="next", <https://api.zotero.org/users/436/items/top?limit=1&start=2319>; rel="last", <https://www.zotero.org/users/436/items/top>; rel="alternate"'
             },
         )
-        zot.tags()
+        zot.tags(limit=1)
         assert zot.links is not None
         self.assertEqual(zot.links["next"], "/users/436/items/top?limit=1&start=1")
         self.assertEqual(zot.links["last"], "/users/436/items/top?limit=1&start=2319")
