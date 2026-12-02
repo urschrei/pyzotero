@@ -6,7 +6,6 @@ They are tightly coupled with the Zotero class and are internal implementation d
 
 from __future__ import annotations
 
-import copy
 import io
 import zipfile
 from collections.abc import Callable, Generator
@@ -52,14 +51,9 @@ def tcache(
         params["timeout"] = DEFAULT_TIMEOUT
         # Build a stable cache key locally, without a network round-trip.
         cachekey = f"{query_string}?{urlencode(sorted(params.items()))}"
-        if self.templates.get(cachekey) and not self._updated(
-            query_string,
-            self.templates[cachekey],
-            cachekey,
-        ):
-            # Deep-copy so callers may mutate the result without corrupting
-            # the cached entry (matches the contract of Zotero._cache).
-            return copy.deepcopy(self.templates[cachekey]["tmplt"])
+        cached = self._cached_template(cachekey)
+        if cached is not None:
+            return cached
         retrieved = self._retrieve_data(query_string, params=params)
         return self._cache(retrieved, cachekey)
 

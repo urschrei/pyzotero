@@ -2126,61 +2126,66 @@ class ZoteroTests(unittest.TestCase):
         self.assertEqual(result["failure"][0]["error"], rejection)
         self.assertEqual(result["success"], [])
 
-    def tearDown(self):
-        """Tear stuff down"""
-        pass
+    def _later(self, seconds):
+        """Return a time.monotonic replacement that runs SECONDS ahead."""
+        real = time.monotonic
+        return lambda: real() + seconds
 
-    def test_updated_template_comparison(self):
-        """Test that ONE_HOUR is properly used for template freshness check"""
+    def test_cached_template_is_an_independent_copy(self):
+        """A fresh template comes from the cache, and changes do not reach it"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-
-        # Test that ONE_HOUR constant matches code expectation
-        self.assertEqual(z.ONE_HOUR, 3600)
-
-        # Use a simplified approach to test checking template freshness
-        zot.templates = {}
-
-        # Create a template
-        template_name = "test_template"
         mock.register(
             "GET",
-            "https://api.zotero.org/users/myuserID/items/new",
-            body=json.dumps({"success": True}),
-            content_type="application/json",
+            "https://api.zotero.org/items/new?itemType=book",
+            body=self.item_templt,
         )
+        first = zot.item_template("book")
+        first["title"] = "changed"
+        second = zot.item_template("book")
+        self.assertEqual(len(mock.requests), 1)
+        self.assertEqual(second["title"], "")
 
-        # The _cache method should create a template with a timestamp
-        zot._cache(MagicMock(json=lambda: {"data": "test"}), template_name)
-
-        # Verify template was created with a timestamp
-        self.assertIn(template_name, zot.templates)
-        self.assertIn("updated", zot.templates[template_name])
-
-    def test_template_cache_creation(self):
-        """Test template caching in the _cache method"""
+    def test_expired_item_template_is_fetched_again(self):
+        """An item template older than one hour is fetched with its item type"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
+        mock.register(
+            "GET",
+            "https://api.zotero.org/items/new?itemType=book",
+            body=self.item_templt,
+        )
+        zot.item_template("book")
+        newer = json.loads(self.item_templt)
+        newer["title"] = "newer"
+        mock.register(
+            "GET",
+            "https://api.zotero.org/items/new?itemType=book",
+            body=json.dumps(newer),
+        )
+        with patch("time.monotonic", self._later(z.ONE_HOUR + 1)):
+            result = zot.item_template("book")
+        self.assertEqual(len(mock.requests), 2)
+        self.assertEqual(mock.requests[1].querystring["itemType"], ["book"])
+        self.assertEqual(result["title"], "newer")
 
-        # Create a mock response to cache
-        mock_response = MagicMock()
-        mock_response.json.return_value = {"test": "data"}
-
-        # Call the _cache method
-        template_name = "test_key"
-        result = zot._cache(mock_response, template_name)
-
-        # Verify the template was stored correctly
-        self.assertIn(template_name, zot.templates)
-        self.assertEqual(zot.templates[template_name]["tmplt"], {"test": "data"})
-        self.assertIn("updated", zot.templates[template_name])
-
-        # Verify the return value is a deep copy
-        self.assertEqual(result, {"test": "data"})
-
-        # Modify the returned data and check it doesn't affect the cached template
-        result["modified"] = True
-        self.assertNotIn("modified", zot.templates[template_name]["tmplt"])
+    def test_expired_type_list_is_fetched_again(self):
+        """A cached type list older than one hour is fetched again"""
+        mock = MockClient()
+        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
+        mock.register("GET", "https://api.zotero.org/itemTypes", body=self.item_types)
+        zot.item_types()
+        zot.item_types()
+        self.assertEqual(len(mock.requests), 1)
+        mock.register(
+            "GET",
+            "https://api.zotero.org/itemTypes",
+            body=json.dumps([{"itemType": "newer", "localized": "Newer"}]),
+        )
+        with patch("time.monotonic", self._later(z.ONE_HOUR + 1)):
+            result = zot.item_types()
+        self.assertEqual(len(mock.requests), 2)
+        self.assertEqual(result[0]["itemType"], "newer")
 
     def test_striplocal_local_mode(self):
         """Test _striplocal method in local mode"""
