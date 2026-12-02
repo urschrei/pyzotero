@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from unittest.mock import MagicMock, patch
@@ -451,10 +452,10 @@ def write_tools(write_zot):
 
 
 class TestWriteGating:
-    def test_write_tools_are_not_importable_symbols(self):
-        """They're closures registered on demand, so nothing leaks at import"""
-        for name in ("create_item", "update_item", "delete_item"):
-            assert not hasattr(mcp_server, name)
+    def test_server_lists_no_write_tools_by_default(self):
+        names = {tool.name for tool in asyncio.run(mcp_server.mcp.list_tools())}
+        assert "search" in names
+        assert not {"create_item", "update_item", "delete_item"} & names
 
     def test_deletes_excluded_by_default(self):
         server = _FakeServer()
@@ -516,8 +517,13 @@ class TestWriteTools:
         assert sent["data"]["version"] == 3
 
     def test_add_tags(self, write_tools, write_zot):
-        write_tools["add_tags"]("ABC123", ["alpha", "beta"])
-        assert write_zot.add_tags.call_args[0][1:] == ("alpha", "beta")
+        """The result lists the tags that the item has after the write"""
+        before = write_zot.item.return_value
+        after = {"key": "ABC123", "data": {"tags": [{"tag": "old"}, {"tag": "alpha"}]}}
+        write_zot.item.side_effect = [before, after]
+        result = json.loads(write_tools["add_tags"]("ABC123", ["alpha"]))
+        write_zot.add_tags.assert_called_once_with(before, "alpha")
+        assert result == {"updated": "ABC123", "tags": ["old", "alpha"]}
 
     def test_create_collection_with_parent(self, write_tools, write_zot):
         result = json.loads(write_tools["create_collection"]("Kids", parent="PARENT1"))

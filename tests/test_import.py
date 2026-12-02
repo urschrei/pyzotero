@@ -565,12 +565,15 @@ class TestLookupIdentifier:
         assert fitted["url"] == "https://arxiv.org/abs/2001.00001"
 
     def test_isbn(self):
-        with patch("pyzotero._import.fetch_isbn", return_value={"itemType": "book"}):
+        with patch(
+            "pyzotero._import.fetch_isbn", return_value={"itemType": "book"}
+        ) as fetch:
             assert lookup_identifier("0-262-03384-4") == (
                 "isbn",
                 "9780262033848",
                 {"itemType": "book"},
             )
+        fetch.assert_called_once_with("9780262033848")
 
 
 class TestGetJSON:

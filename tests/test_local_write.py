@@ -387,7 +387,7 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(sent["itemType"], "attachment")
         self.assertEqual(sent["filename"], Path(__file__).name)
 
-    def test_outgoing_keeps_given_item_type(self):
+    def test_outgoing_puts_item_type_first(self):
         sent = z.Zupload._outgoing({"filename": "a.pdf", "itemType": "attachment"})
         self.assertEqual(list(sent), ["itemType", "filename"])
         self.assertEqual(sent["itemType"], "attachment")
