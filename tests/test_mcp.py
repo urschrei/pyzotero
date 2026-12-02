@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pyzotero import errors as ze
 from pyzotero._import import DOILookupError
 
 
@@ -160,11 +161,27 @@ class TestSearch:
         mock_zot.collection_items_top.assert_called_once()
 
     def test_search_fulltext(self, mock_zot):
-        # For fulltext, items() is called and results are split by parentItem
-        mock_zot.items.return_value = ITEMS_FIXTURE  # no parentItem = top-level
+        """Attachment hits are replaced by their parents, each listed once"""
+        top, second = ITEMS_FIXTURE
+        parent = {"data": {**second["data"], "key": "PARENT1"}}
+
+        def attachment(key, parent_key):
+            return {
+                "data": {"key": key, "itemType": "attachment", "parentItem": parent_key}
+            }
+
+        mock_zot.items.return_value = [
+            top,
+            attachment("ATT1", "PARENT1"),
+            attachment("ATT2", "PARENT1"),
+            attachment("ATT3", top["data"]["key"]),
+        ]
+        mock_zot.get_subset.return_value = [parent, top]
         result = json.loads(mcp_server.search(query="test", fulltext=True))
-        assert result["count"] == 2
-        mock_zot.items.assert_called_once()
+        assert mock_zot.items.call_args.kwargs["qmode"] == "everything"
+        (keys,) = mock_zot.get_subset.call_args.args
+        assert sorted(keys) == sorted(["PARENT1", top["data"]["key"]])
+        assert [i["key"] for i in result["items"]] == [top["data"]["key"], "PARENT1"]
 
     def test_search_with_itemtype(self, mock_zot):
         json.loads(mcp_server.search(itemtype="book"))
@@ -249,7 +266,6 @@ class TestFindRelated:
     @patch("pyzotero.mcp_server.get_recommendations")
     def test_find_related(self, mock_recs, mock_zot):
         mock_recs.return_value = {"papers": [S2_PAPER_FIXTURE]}
-        mock_zot.everything.return_value = []
         result = json.loads(
             mcp_server.find_related(doi="10.1234/test", check_library=False)
         )
@@ -258,13 +274,13 @@ class TestFindRelated:
 
     @patch("pyzotero.mcp_server.get_recommendations")
     def test_find_related_with_library_check(self, mock_recs, mock_zot):
-        mock_recs.return_value = {"papers": [S2_PAPER_FIXTURE]}
-        # Mock library to contain the paper
-        mock_zot.everything.return_value = [
-            {"data": {"DOI": "10.1234/test", "key": "ABC123"}}
+        other = {**S2_PAPER_FIXTURE, "paperId": "other", "doi": "10.9999/other"}
+        mock_recs.return_value = {"papers": [S2_PAPER_FIXTURE, other]}
+        mock_zot.items.return_value = [
+            {"data": {"DOI": "https://doi.org/10.1234/TEST", "key": "ABC123"}}
         ]
         result = json.loads(mcp_server.find_related(doi="10.1234/test"))
-        assert result["papers"][0]["inLibrary"] is True
+        assert [p["inLibrary"] for p in result["papers"]] == [True, False]
 
     @patch("pyzotero.mcp_server.get_recommendations")
     def test_find_related_not_found(self, mock_recs, mock_zot):
@@ -275,13 +291,11 @@ class TestFindRelated:
         assert "error" in result
 
     @patch("pyzotero.mcp_server.get_recommendations")
-    def test_find_related_empty(self, mock_recs, mock_zot):
+    def test_find_related_empty_skips_library_scan(self, mock_recs, mock_zot):
         mock_recs.return_value = {"papers": []}
-        result = json.loads(
-            mcp_server.find_related(doi="10.1234/test", check_library=False)
-        )
-        assert result["count"] == 0
-        assert result["papers"] == []
+        result = json.loads(mcp_server.find_related(doi="10.1234/test"))
+        assert result == {"count": 0, "papers": []}
+        mock_zot.items.assert_not_called()
 
 
 class TestGetCitations:
@@ -338,12 +352,11 @@ class TestSearchSemanticScholar:
         assert result["total"] == 100
 
     @patch("pyzotero.mcp_server.search_papers")
-    def test_search_s2_empty(self, mock_search, mock_zot):
+    def test_search_s2_empty_skips_library_scan(self, mock_search, mock_zot):
         mock_search.return_value = {"total": 0, "papers": []}
-        result = json.loads(
-            mcp_server.search_semantic_scholar(query="nonexistent", check_library=False)
-        )
+        result = json.loads(mcp_server.search_semantic_scholar(query="nonexistent"))
         assert result["count"] == 0
+        mock_zot.items.assert_not_called()
 
     @patch("pyzotero.mcp_server.search_papers")
     def test_search_s2_passes_params(self, mock_search, mock_zot):
@@ -1283,6 +1296,11 @@ def library(write_zot):
     def update_item(payload):
         data = payload.get("data", payload)
         current = items[data["key"]]
+        # The server refuses a write that does not carry the stored version.
+        sent = payload.get("version", data.get("version"))
+        if sent != current["version"]:
+            msg = f"{data['key']}: sent version {sent}, stored {current['version']}"
+            raise ze.PreConditionFailedError(msg)
         current["data"].update({k: v for k, v in data.items() if k != "version"})
         current["version"] += 1
 
@@ -1341,9 +1359,6 @@ class TestMergeItems:
         }
         assert dups["NOTE"]["data"]["parentItem"] == "KEEP"
         assert dups["DUP1"]["data"]["deleted"] is True
-        # every write carried the item's version as it was just before
-        for call in write_zot.update_item.call_args_list:
-            assert "version" in call[0][0] or "version" in call[0][0].get("data", {})
 
     def test_unsigned_library_omits_replaces(self, write_tools, dups):
         for item in dups.values():
