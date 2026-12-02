@@ -181,11 +181,12 @@ class ZoteroTests(unittest.TestCase):
             headers={"backoff": 0.2},
         )
         zot.items()
-        # backoff_until should be in the future
         self.assertGreater(zot.backoff_until, time.time())
-        time.sleep(0.3)
-        # backoff_until should now be in the past
-        self.assertLess(zot.backoff_until, time.time())
+        with patch("pyzotero._client.time.sleep") as sleep:
+            zot.items()
+        sleep.assert_called_once()
+        self.assertGreater(sleep.call_args.args[0], 0)
+        self.assertLessEqual(sleep.call_args.args[0], 0.2)
 
     def testGetItemFile(self):
         """
@@ -271,7 +272,7 @@ class ZoteroTests(unittest.TestCase):
             body=self.citation_doc,
         )
         cit = zot.item("GW8V2CK7", content="citation", style="chicago-author-date")
-        self.assertEqual(cit[0], "<span>(Ans\\xe6lm and Tka\\u010dik 2014)</span>")
+        self.assertEqual(cit[0], "<span>(Ansælm and Tkačik 2014)</span>")
 
     def testParseCollectionJSONDoc(self):
         """Should successfully return a single collection dict,
@@ -412,12 +413,10 @@ class ZoteroTests(unittest.TestCase):
         self.assertEqual("smart_cities", groups_data[0]["data"]["name"])
 
     def testParamsReset(self):
-        """Should preserve existing URL parameters when add_parameters is called multiple times"""
+        """A second add_parameters call replaces start and resets limit to the default"""
         zot = z.Zotero("myuserID", "user", "myuserkey")
         zot.add_parameters(start=5, limit=10)
-        zot._build_query("/whatever")
         zot.add_parameters(start=2)
-        # Should get default limit=100 since no limit specified in second call
         self.assertEqual(
             parse_qs(f"start=2&format=json&limit={DEFAULT_ITEM_LIMIT}"),
             parse_qs(urlencode(zot.url_params or {}, doseq=True)),
@@ -565,8 +564,8 @@ class ZoteroTests(unittest.TestCase):
             content_type="application/json",
             body=self.item_doc,
         )
-        items = zot.items()
-        self.assertEqual(len(items), 6)  # this isn't a very good assertion
+        zot.items()
+        self.assertNotIn("Authorization", mock.last_request().headers)
 
     def testCollectionCreation(self):
         """Tests creation of a new collection"""
@@ -746,13 +745,9 @@ class ZoteroTests(unittest.TestCase):
             content_type="application/json",
             status=200,
         )
+        mock.client.timeout = httpx2.Timeout(17.0)
         zot.create_items([{"key": "ABC123"}])
-        request = mock.last_request()
-        # No per-call override: the read timeout should be whatever the
-        # underlying httpx2.Client was configured with (httpx2 default for
-        # the MockClient in tests, DEFAULT_TIMEOUT for the real client).
-        timeout_ext = request.extensions.get("timeout")
-        self.assertIsNotNone(timeout_ext)
+        self.assertEqual(mock.last_request().extensions["timeout"]["read"], 17.0)
 
     def testItemUpdate(self):
         """Tests item update using update_item"""
