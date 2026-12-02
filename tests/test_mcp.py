@@ -709,16 +709,21 @@ class TestAttachmentTool:
         result = json.loads(write_tools["add_attachment"]("ABC123", str(target)))
         assert result["attached"] == "ATTKEY"
 
-    def test_unchanged_from_server_reported(self, write_tools, write_zot, tmp_path):
+    def test_file_the_server_has_is_attached(self, write_tools, write_zot, tmp_path):
+        """The server gives a file it has to the new attachment without an upload"""
         target = tmp_path / "paper.pdf"
         target.write_bytes(b"%PDF-1.4\n")
         write_zot.upload_attachments.return_value = {
             "success": [],
             "failure": [],
-            "unchanged": [{"filename": str(target)}],
+            "unchanged": [{"key": "ATTKEY", "filename": str(target)}],
         }
         result = json.loads(write_tools["add_attachment"]("ABC123", str(target)))
-        assert "unchanged" in result
+        assert result == {
+            "attached": "ATTKEY",
+            "parent": "ABC123",
+            "filename": "paper.pdf",
+        }
 
     def test_rejection_surfaces_server_reason(self, write_tools, write_zot, tmp_path):
         target = tmp_path / "paper.pdf"

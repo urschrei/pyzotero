@@ -1185,16 +1185,14 @@ def _attach_file(
         "relations": {},
     }
     result = zot.upload_attachments([template], item_key)
-    if result["success"]:
+    # "unchanged" means that the server had the file already and gave it to
+    # the new attachment item without an upload. That item exists.
+    attached = result["success"] or result["unchanged"]
+    if attached:
         return {
-            "attached": result["success"][0]["key"],
+            "attached": attached[0]["key"],
             "parent": item_key,
             "filename": path.name,
-        }
-    if result["unchanged"]:
-        return {
-            "unchanged": item_key,
-            "detail": "an identical file is already attached",
         }
     detail = result["failure"][0] if result["failure"] else None
     return {"error": "Attachment was rejected", "detail": detail}
