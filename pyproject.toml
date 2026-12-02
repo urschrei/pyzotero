@@ -46,7 +46,6 @@ pyzotero-mcp = "pyzotero._entry:mcp"
 [dependency-groups]
 dev = [
     "pytest >= 8.4.2",
-    "python-dateutil",
     "ipython",
     "pytest-asyncio",
     "pytest-cov>=6.0.0",

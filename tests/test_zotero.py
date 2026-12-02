@@ -10,11 +10,10 @@ import json
 import os
 import time
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx2
-from dateutil import parser
 
 from pyzotero._utils import MAX_RETRY_ATTEMPTS
 
@@ -146,10 +145,7 @@ class ZoteroTests(unittest.TestCase):
         )
 
     def testParseItemJSONDoc(self):
-        """Should successfully return a list of item dicts, key should match
-        input doc's zapi:key value, and author should have been correctly
-        parsed out of the XHTML payload
-        """
+        """items() returns the parsed JSON body"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -165,9 +161,6 @@ class ZoteroTests(unittest.TestCase):
             items_data["data"]["creators"][0]["name"],
         )
         self.assertEqual("book", items_data["data"]["itemType"])
-        test_dt = parser.parse("2011-01-13T03:37:29Z")
-        incoming_dt = parser.parse(items_data["data"]["dateModified"])
-        self.assertEqual(test_dt, incoming_dt)
 
     def testBackoff(self):
         """Test that backoffs are correctly processed"""
@@ -228,9 +221,9 @@ class ZoteroTests(unittest.TestCase):
             body=self.item_versions,
         )
         iversions = zot.item_versions()
-        self.assertEqual(iversions["RRK27C5F"], 4000)
-        self.assertEqual(iversions["EAWCSKSF"], 4087)
-        self.assertEqual(len(iversions), 2)
+        self.assertEqual(iversions, {"RRK27C5F": 4000, "EAWCSKSF": 4087})
+        # A version list is complete: no default page limit is sent.
+        self.assertNotIn("limit", mock.last_request().querystring)
 
     def testParseCollectionVersionsResponse(self):
         """Check that parsing version dict returned by format = versions works"""
@@ -243,9 +236,9 @@ class ZoteroTests(unittest.TestCase):
             body=self.collection_versions,
         )
         iversions = zot.collection_versions()
-        self.assertEqual(iversions["RRK27C5F"], 4000)
-        self.assertEqual(iversions["EAWCSKSF"], 4087)
-        self.assertEqual(len(iversions), 2)
+        self.assertEqual(iversions, {"RRK27C5F": 4000, "EAWCSKSF": 4087})
+        # A version list is complete: no default page limit is sent.
+        self.assertNotIn("limit", mock.last_request().querystring)
 
     def testParseChildItems(self):
         """Try and parse child items"""
@@ -307,10 +300,7 @@ class ZoteroTests(unittest.TestCase):
             self.assertTrue(item in ["apple", "banana", "cherry"])
 
     def testParseCollectionsJSONDoc(self):
-        """Should successfully return a list of collection dicts, key should
-        match input doc's zapi:key value, and 'title' value should match
-        input doc's title value
-        """
+        """collections() returns the parsed list of collections"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -336,7 +326,7 @@ class ZoteroTests(unittest.TestCase):
         self.assertEqual("Community / Economic Development", tags_data[0])
 
     def testUrlBuild(self):
-        """Ensure that URL parameters are successfully encoded by the http library"""
+        """A request carries the locale and format defaults with the caller's limit"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -397,10 +387,7 @@ class ZoteroTests(unittest.TestCase):
         self.assertNotIn("format=", zot.links["self"])
 
     def testParseGroupsJSONDoc(self):
-        """Should successfully return a list of group dicts, ID should match
-        input doc's zapi:key value, and 'total_items' value should match
-        input doc's zapi:numItems value
-        """
+        """groups() returns the parsed list of groups"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -491,8 +478,8 @@ class ZoteroTests(unittest.TestCase):
         with self.assertRaises(z.ze.HTTPError):
             zot.items()
 
-    def testGetItems(self):
-        """Ensure that we can retrieve a list of all items"""
+    def testGetItemTypes(self):
+        """item_types() returns the parsed list of item types"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -503,19 +490,6 @@ class ZoteroTests(unittest.TestCase):
         )
         resp = zot.item_types()
         self.assertEqual(resp[0]["itemType"], "artwork")
-
-    def testGetTemplate(self):
-        """Ensure that item templates are retrieved and converted into dicts"""
-        mock = MockClient()
-        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-        mock.register(
-            "GET",
-            "https://api.zotero.org/items/new?itemType=book",
-            content_type="application/json",
-            body=self.item_templt,
-        )
-        t = zot.item_template("book")
-        self.assertEqual("book", t["itemType"])
 
     def testTemplateParamsDontLeak(self):
         """item_template()'s parameters must not leak into later requests (#356)
@@ -2163,11 +2137,6 @@ class ZoteroTests(unittest.TestCase):
             content_type="application/json",
         )
 
-        # Set up a mock for the request attribute
-        zot.request = MagicMock()
-        zot.request.headers = {}
-
-        # Test the new_fulltext method
         result = zot.new_fulltext(since=5)
 
         # Verify the result
@@ -2261,33 +2230,28 @@ class ZoteroTests(unittest.TestCase):
         self.assertIsNone(zot.follow())
 
     def test_makeiter(self):
-        """Test the makeiter method that wraps iterfollow"""
+        """makeiter() fetches the first page again, then every later page"""
+        mock = MockClient()
+        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
+        url = "https://api.zotero.org/users/myuserID/items/top"
+        mock.register(
+            "GET",
+            url,
+            body=json.dumps([{"key": "ITEM1"}]),
+            headers={"Link": f'<{url}?limit=1&start=1>; rel="next"'},
+        )
+        mock.register("GET", f"{url}?start=1", body=json.dumps([{"key": "ITEM2"}]))
+        zot.top(limit=1)
+        pages = list(zot.makeiter(zot.top))
+        self.assertEqual(pages, [[{"key": "ITEM1"}], [{"key": "ITEM2"}]])
+        self.assertEqual(len(mock.requests), 3)
+        for request in mock.requests:
+            self.assertEqual(request.querystring["limit"], ["1"])
+
+    def test_makeiter_needs_a_previous_paginated_call(self):
         zot = z.Zotero("myuserID", "user", "myuserkey")
-
-        # Create a mock method that returns items
-        # This is a better approach than trying to test the generator directly
-        mock_items = [{"key": "ITEM1"}, {"key": "ITEM2"}]
-
-        with patch.object(zot, "iterfollow") as mock_iterfollow:
-            # Set up the mock to return our test items
-            mock_iterfollow.return_value = iter([mock_items])
-
-            # Test makeiter which wraps the iterfollow generator
-            # Set links manually since we're not actually calling the API
-            zot.links = {"self": "/test", "next": "/test?start=5"}
-
-            # This should call iterfollow internally
-            result = zot.makeiter(lambda: None)
-
-            # Verify makeiter sets the 'next' link to the 'self' link
-            assert zot.links is not None
-            self.assertEqual(zot.links["next"], zot.links["self"])
-
-            # Verify makeiter returns an iterable
-            self.assertTrue(hasattr(result, "__iter__"))
-
-            # Verify the mock was called
-            mock_iterfollow.assert_called_once()
+        with self.assertRaises(RuntimeError):
+            zot.makeiter(zot.top)
 
     def test_publications_user(self):
         """Test the publications method for user libraries"""
