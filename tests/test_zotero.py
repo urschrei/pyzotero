@@ -8,6 +8,7 @@ This file is part of Pyzotero.
 import gc
 import json
 import os
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -1711,50 +1712,45 @@ class ZoteroTests(unittest.TestCase):
         # Clean up
         os.remove(temp_file_path)
 
-    def testAttachmentSimpleWithParent(self):
-        """Test attachment_simple method with a parent ID"""
+    def _upload_with_parent(self, call):
+        """Run an attachment call whose file the server has, and return the
+        step-0 payload and the result"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-
-        # Create a temporary test file
-        temp_file_path = os.path.join(self.cwd, "api_responses", "test_attachment.txt")
-        with open(temp_file_path, "w") as f:
-            f.write("Test attachment content")
-
-        # Mock the item template response
         mock.register(
             "GET",
             "https://api.zotero.org/items/new?itemType=attachment&linkMode=imported_file",
-            content_type="application/json",
             body=json.dumps({"itemType": "attachment", "linkMode": "imported_file"}),
         )
+        mock.register(
+            "POST",
+            "https://api.zotero.org/users/myuserID/items",
+            body=json.dumps({"success": {"0": "ITEMKEY123"}}),
+        )
+        mock.register(
+            "POST",
+            "https://api.zotero.org/users/myuserID/items/ITEMKEY123/file",
+            body=json.dumps({"exists": 1}),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "test_attachment.txt")
+            with open(path, "w") as f:
+                f.write("Test attachment content")
+            result = call(zot, path)
+        (created,) = [
+            r.json() for r in mock.requests if r.url.endswith("/users/myuserID/items")
+        ]
+        return created, result
 
-        # Patch the _attachment method to verify it's called correctly
-        with patch.object(z.Zotero, "_attachment") as mock_attachment:
-            # Set up the mock return value
-            mock_attachment.return_value = {"success": [{"key": "ITEMKEY123"}]}
-
-            # Test attachment_simple with a parent ID
-            result = zot.attachment_simple([temp_file_path], parentid="PARENT123")
-
-            # Verify the result structure matches the mock return value
-            self.assertEqual(result, {"success": [{"key": "ITEMKEY123"}]})
-
-            # Check that _attachment was called with the parent ID
-            mock_attachment.assert_called_once()
-            args = mock_attachment.call_args[0]
-            # First argument is the templates list, second is parent ID
-            self.assertEqual(len(args), 2)
-            self.assertEqual(args[1], "PARENT123")
-
-            # Verify the template was correctly set up
-            templates = args[0]
-            self.assertEqual(len(templates), 1)
-            self.assertEqual(templates[0]["title"], "test_attachment.txt")
-            self.assertEqual(templates[0]["filename"], temp_file_path)
-
-        # Clean up
-        os.remove(temp_file_path)
+    def testAttachmentSimpleWithParent(self):
+        """attachment_simple() creates the attachment under the parent"""
+        created, result = self._upload_with_parent(
+            lambda zot, path: zot.attachment_simple([path], parentid="PARENT123")
+        )
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0]["parentItem"], "PARENT123")
+        self.assertEqual(created[0]["title"], "test_attachment.txt")
+        self.assertEqual(result["unchanged"][0]["key"], "ITEMKEY123")
 
     def testAttachmentBoth(self):
         """Test attachment_both method with custom title and filename"""
@@ -1817,51 +1813,16 @@ class ZoteroTests(unittest.TestCase):
         os.remove(temp_file_path)
 
     def testAttachmentBothWithParent(self):
-        """Test attachment_both method with a parent ID"""
-        mock = MockClient()
-        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-
-        # Create a temporary test file
-        temp_file_path = os.path.join(self.cwd, "api_responses", "test_attachment.txt")
-        with open(temp_file_path, "w") as f:
-            f.write("Test attachment content")
-
-        # Mock the item template response
-        mock.register(
-            "GET",
-            "https://api.zotero.org/items/new?itemType=attachment&linkMode=imported_file",
-            content_type="application/json",
-            body=json.dumps({"itemType": "attachment", "linkMode": "imported_file"}),
+        """attachment_both() creates the titled attachment under the parent"""
+        created, result = self._upload_with_parent(
+            lambda zot, path: zot.attachment_both(
+                [("Custom Attachment Title", path)], parentid="PARENT123"
+            )
         )
-
-        # Patch the _attachment method to verify it's called correctly
-        with patch.object(z.Zotero, "_attachment") as mock_attachment:
-            # Set up the mock return value
-            mock_attachment.return_value = {"success": [{"key": "ITEMKEY123"}]}
-
-            # Test attachment_both with a parent ID
-            custom_title = "Custom Attachment Title"
-            files = [(custom_title, temp_file_path)]
-            result = zot.attachment_both(files, parentid="PARENT123")
-
-            # Verify the result structure matches the mock return value
-            self.assertEqual(result, {"success": [{"key": "ITEMKEY123"}]})
-
-            # Check that _attachment was called with the parent ID
-            mock_attachment.assert_called_once()
-            args = mock_attachment.call_args[0]
-            # First argument is the templates list, second is parent ID
-            self.assertEqual(len(args), 2)
-            self.assertEqual(args[1], "PARENT123")
-
-            # Verify the template was correctly set up
-            templates = args[0]
-            self.assertEqual(len(templates), 1)
-            self.assertEqual(templates[0]["title"], custom_title)
-            self.assertEqual(templates[0]["filename"], temp_file_path)
-
-        # Clean up
-        os.remove(temp_file_path)
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0]["parentItem"], "PARENT123")
+        self.assertEqual(created[0]["title"], "Custom Attachment Title")
+        self.assertEqual(result["unchanged"][0]["key"], "ITEMKEY123")
 
     def testAttachmentPathIsRetainedForLocalOperations(self):
         """The prelim payload carries the basename, local steps get the path (#341)"""
