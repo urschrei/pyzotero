@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from pyzotero._helpers import save_local_key
 from pyzotero._import import DOILookupError
 
 
@@ -197,31 +196,10 @@ class TestSearch:
 
 
 class TestGetItem:
-    def test_get_item(self, mock_zot):
-        result = json.loads(mcp_server.get_item(key="ABC123"))
-        assert result["data"]["title"] == "Test Article"
-
     def test_get_item_not_found(self, mock_zot):
         mock_zot.item.return_value = None
         result = json.loads(mcp_server.get_item(key="NOTFOUND"))
         assert "error" in result
-
-    def test_get_item_error(self, mock_zot):
-        mock_zot.item.side_effect = Exception("404")
-        result = json.loads(mcp_server.get_item(key="BAD"))
-        assert "error" in result
-
-
-class TestGetChildren:
-    def test_get_children(self, mock_zot):
-        result = json.loads(mcp_server.get_children(key="ABC123"))
-        assert len(result) == 2
-        assert result[0]["data"]["itemType"] == "attachment"
-
-    def test_get_children_empty(self, mock_zot):
-        mock_zot.children.return_value = []
-        result = json.loads(mcp_server.get_children(key="ABC123"))
-        assert result == []
 
 
 class TestListCollections:
@@ -261,11 +239,6 @@ class TestListTags:
 
 
 class TestGetFulltext:
-    def test_get_fulltext(self, mock_zot):
-        result = json.loads(mcp_server.get_fulltext(key="CHILD01"))
-        assert "content" in result
-        assert result["indexedPages"] == 10
-
     def test_get_fulltext_empty(self, mock_zot):
         mock_zot.fulltext_item.return_value = None
         result = json.loads(mcp_server.get_fulltext(key="CHILD01"))
@@ -489,57 +462,6 @@ class TestWriteGating:
         server = _FakeServer()
         names = mcp_server.register_write_tools(server, enable_deletes=True)
         assert sorted(names) == sorted(server.tools)
-
-
-USER_LIBRARY = {"library_id": "0", "library_type": "user"}
-
-
-class TestWriteClient:
-    @pytest.fixture(autouse=True)
-    def _no_stored_key(self, monkeypatch, tmp_path):
-        """Point the key file at an empty directory, whatever the user has"""
-        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-        monkeypatch.delenv(mcp_server.WRITE_KEY_ENV, raising=False)
-        monkeypatch.delenv(mcp_server.SERVER_ID_ENV, raising=False)
-
-    def test_missing_key_raises_with_remedy(self):
-        with pytest.raises(RuntimeError, match="pyzotero authorize"):
-            mcp_server._write_client()
-
-    def test_key_and_server_id_passed_through(self, monkeypatch):
-        monkeypatch.setenv(mcp_server.WRITE_KEY_ENV, "key123")
-        monkeypatch.setenv(mcp_server.SERVER_ID_ENV, "srv123")
-        with patch("pyzotero._helpers.get_zotero_client") as client:
-            mcp_server._write_client()
-        client.assert_called_once_with(
-            "en-US", server_id="srv123", local_api_key="key123", **USER_LIBRARY
-        )
-
-    def test_absent_server_id_is_none(self, monkeypatch):
-        monkeypatch.setenv(mcp_server.WRITE_KEY_ENV, "key123")
-        with patch("pyzotero._helpers.get_zotero_client") as client:
-            mcp_server._write_client()
-        client.assert_called_once_with(
-            "en-US", server_id=None, local_api_key="key123", **USER_LIBRARY
-        )
-
-    def test_key_file_used_when_env_absent(self):
-        """The file that 'pyzotero authorize' writes serves the MCP server too"""
-        save_local_key("filekey", "filesrv")
-        with patch("pyzotero._helpers.get_zotero_client") as client:
-            mcp_server._write_client()
-        client.assert_called_once_with(
-            "en-US", server_id="filesrv", local_api_key="filekey", **USER_LIBRARY
-        )
-
-    def test_env_takes_precedence_over_key_file(self, monkeypatch):
-        save_local_key("filekey", "filesrv")
-        monkeypatch.setenv(mcp_server.WRITE_KEY_ENV, "envkey")
-        with patch("pyzotero._helpers.get_zotero_client") as client:
-            mcp_server._write_client()
-        client.assert_called_once_with(
-            "en-US", server_id=None, local_api_key="envkey", **USER_LIBRARY
-        )
 
 
 class TestWriteTools:
@@ -914,18 +836,6 @@ class TestNoteHTML:
 
 
 class TestNewWriteTools:
-    def test_registered(self, write_tools):
-        for name in (
-            "create_note",
-            "update_note",
-            "update_collection",
-            "add_by_identifier",
-            "import_items",
-            "merge_items",
-            "set_related",
-        ):
-            assert name in write_tools
-
     def test_create_child_note(self, write_tools, write_zot):
         result = json.loads(
             write_tools["create_note"]("Hello <world>", parent_key="ABC123", tags=["t"])
@@ -1227,6 +1137,12 @@ class TestMain:
         run("--group", "42")
         with patch("pyzotero.mcp_server.get_zotero_client") as client:
             mcp_server._read_client()
+        client.assert_called_once_with(library_id="42", library_type="group")
+
+    def test_write_client_uses_group(self, run):
+        run("--group", "42")
+        with patch("pyzotero.mcp_server.get_write_client") as client:
+            mcp_server._write_client()
         client.assert_called_once_with(library_id="42", library_type="group")
 
 

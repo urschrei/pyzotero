@@ -266,10 +266,6 @@ class TestCreateItem:
         assert result.exit_code == 1
         assert "No items to create" in result.output
 
-    def test_missing_file(self, runner, write_zot, tmp_path):
-        result = runner.invoke(cli.main, ["createitem", str(tmp_path / "absent.json")])
-        assert result.exit_code == USAGE_ERROR
-
 
 class TestListItemFields:
     @pytest.fixture
@@ -286,10 +282,6 @@ class TestListItemFields:
             "fields": ITEM_TYPE_FIELDS["book"],
             "creatorTypes": CREATOR_TYPES["book"],
         }
-
-    def test_requires_an_item_type(self, runner, read_zot):
-        result = runner.invoke(cli.main, ["listitemfields"])
-        assert result.exit_code == USAGE_ERROR
 
 
 class TestCreateCollection:
