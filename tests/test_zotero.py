@@ -11,12 +11,14 @@ import os
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx2
 
 from pyzotero._utils import MAX_RETRY_ATTEMPTS
+from pyzotero.filetransport import Client as FileClient
 
 from .mock_client import MockClient
 
@@ -1987,6 +1989,35 @@ class ZoteroTests(unittest.TestCase):
         url = "https://api.zotero.org/users/myuserID/items"
         result = zot._striplocal(url)
         self.assertEqual(result, url)
+
+    def test_file_in_local_mode(self):
+        """The local API redirects to a file:// URI, and file() reads it"""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "a.pdf"
+            target.write_bytes(b"%PDF-1.7")
+
+            def redirect(request):
+                return httpx2.Response(302, headers={"Location": target.as_uri()})
+
+            # Only the local API is mocked. The default transport of the
+            # client refuses the file:// redirect, as a real client does.
+            mounts = {"http://127.0.0.1": httpx2.MockTransport(redirect)}
+            file_clients = []
+
+            def make_file_client(**kwargs):
+                file_clients.append(FileClient(mounts=mounts, **kwargs))
+                return file_clients[-1]
+
+            zot = z.Zotero(
+                "0",
+                "user",
+                local=True,
+                client=httpx2.Client(mounts=mounts, follow_redirects=True),
+            )
+            with patch("pyzotero._client.File_Client", side_effect=make_file_client):
+                self.assertEqual(zot.file("ABCD2345"), b"%PDF-1.7")
+        self.assertTrue(file_clients[0].is_closed)
+        self.assertFalse(file_clients[0].trust_env)
 
     def test_local_mode_ignores_environment_proxies(self):
         """The default client in local mode sends requests directly"""

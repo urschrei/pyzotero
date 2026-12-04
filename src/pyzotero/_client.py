@@ -531,15 +531,16 @@ class Zotero:
                 # The API doesn't return this any more, so we have to cheat
                 self.self_link = self.request.url
             except httpx2.UnsupportedProtocol:
-                # File URI handler logic
-                fc = File_Client()
-                response = fc.get(
-                    url=final_url,
-                    params=final_params,
-                    headers=self.default_headers(),
-                    timeout=DEFAULT_TIMEOUT,
-                    follow_redirects=True,
-                )
+                # The local API redirects to a file:// URI for an attachment.
+                # Use the same proxy setting as the default client.
+                with File_Client(trust_env=not self.local) as fc:
+                    response = fc.get(
+                        url=final_url,
+                        params=final_params,
+                        headers=self.default_headers(),
+                        timeout=DEFAULT_TIMEOUT,
+                        follow_redirects=True,
+                    )
                 self.request = response
                 # since we'll be writing bytes, we need to set this to a type that will trigger the bytes processor
                 self.request.headers["Content-Type"] = "text/plain"

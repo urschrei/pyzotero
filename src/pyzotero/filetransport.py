@@ -60,10 +60,15 @@ def is_absolute_url(self):
 httpx2.URL.is_relative_url = property(is_relative_url)
 httpx2.URL.is_absolute_url = property(is_absolute_url)
 
+# The hosts that refer to this machine. httpx2 copies the host of the request
+# into a redirect to a host-less file:/// URI, so a redirect from the local
+# Zotero API at 127.0.0.1 gives file://127.0.0.1/path.
+LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})
+
 
 class FileTransport(BaseTransport):
     def _handle(self, request: Request) -> tuple[int | None, httpx2.Headers]:
-        if request.url.host and request.url.host != "localhost":
+        if request.url.host not in LOCAL_HOSTS:
             raise NotImplementedError("Only local paths are allowed")
         if request.method in {"PUT", "DELETE"}:
             status = 501  # Not Implemented
