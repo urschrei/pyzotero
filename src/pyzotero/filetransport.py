@@ -1,7 +1,7 @@
-# This is a modified version of httpx2_file:
+# This is a modified version of httpx_file:
 # The async client and transport have been removed. Tests for this module are in
 # tests/test_filetransport.py
-# https://github.com/nuno-andre/httpx2-file
+# https://github.com/nuno-andre/httpx-file
 #
 # The original changes httpx.URL so that a file:/// URI without a host is
 # absolute. This version does not change httpx2. A direct request must use a
@@ -37,6 +37,8 @@
 
 from __future__ import annotations
 
+import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -57,11 +59,16 @@ from httpx2 import (
 # Zotero API at 127.0.0.1 gives file://127.0.0.1/path.
 LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})
 
+# A Windows drive as the first segment of a file URI path: /C:/path or /C|/path
+_DRIVE = re.compile(r"[A-Za-z][:|]")
+_WINDOWS = sys.platform == "win32"
+
 
 class FileTransport(BaseTransport):
     def _handle(self, request: Request) -> int | None:
         if request.url.host not in LOCAL_HOSTS:
-            raise NotImplementedError("Only local paths are allowed")
+            msg = f"Only local file URIs are supported, not {request.url.host!r}"
+            raise httpx2.UnsupportedProtocol(msg, request=request)
         if request.method in {"PUT", "DELETE"}:
             status = 501  # Not Implemented
         elif request.method not in {"GET", "HEAD"}:
@@ -73,8 +80,8 @@ class FileTransport(BaseTransport):
     @staticmethod
     def _resolve_path(request: Request) -> Path:
         parts = request.url.path.split("/")
-        if parts[1].endswith((":", "|")):
-            parts[1] = parts[1][:-1] + ":"
+        if _WINDOWS and len(parts) > 1 and _DRIVE.fullmatch(parts[1]):
+            parts[1] = parts[1][0] + ":"
             parts.pop(0)
         return Path("/".join(parts))
 
@@ -98,12 +105,15 @@ class FileTransport(BaseTransport):
             try:
                 content = self._resolve_path(request).read_bytes()
                 status = 200
-            except FileNotFoundError:
+            except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
                 status = 404
             except PermissionError:
                 status = 403
+            except OSError:
+                status = 500
             else:
-                stream = ByteStream(content)
+                if request.method == "GET":
+                    stream = ByteStream(content)
                 headers["Content-Length"] = str(len(content))
         return self._build_response(status, headers, stream)
 
