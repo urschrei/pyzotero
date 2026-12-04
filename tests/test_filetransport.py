@@ -3,7 +3,8 @@
 import httpx2
 import pytest
 
-from pyzotero.filetransport import Client
+from pyzotero import filetransport
+from pyzotero.filetransport import Client, FileTransport
 
 # ruff: noqa: PLR2004
 
@@ -72,13 +73,37 @@ def test_proxy_from_the_environment_does_not_get_file_requests(tmp_path, monkeyp
 
 
 def test_refuses_a_remote_host():
-    with Client() as client, pytest.raises(NotImplementedError):
+    with Client() as client, pytest.raises(httpx2.UnsupportedProtocol):
         client.get("file://example.com/etc/hosts")
+
+
+def test_head_has_no_body(tmp_path):
+    target = tmp_path / "test.txt"
+    target.write_text("test content")
+    with Client() as client:
+        resp = client.head(_local_uri(target))
+    assert resp.status_code == 200
+    assert resp.content == b""
+    assert resp.headers["Content-Length"] == "12"
 
 
 def test_missing_file_is_not_found(tmp_path):
     with Client() as client:
         resp = client.get(_local_uri(tmp_path / "absent.txt"))
+    assert resp.status_code == 404
+
+
+def test_directory_is_not_found(tmp_path):
+    with Client() as client:
+        resp = client.get(_local_uri(tmp_path))
+    assert resp.status_code == 404
+
+
+def test_path_through_a_file_is_not_found(tmp_path):
+    target = tmp_path / "test.txt"
+    target.write_text("test content")
+    with Client() as client:
+        resp = client.get(_local_uri(target / "child.txt"))
     assert resp.status_code == 404
 
 
@@ -88,3 +113,25 @@ def test_only_reads_are_allowed(tmp_path):
     with Client() as client:
         assert client.post(_local_uri(target)).status_code == 405
         assert client.delete(_local_uri(target)).status_code == 501
+
+
+def _resolved(uri):
+    return FileTransport._resolve_path(httpx2.Request("GET", uri)).as_posix()
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("file://localhost/C:/dir/a.txt", "C:/dir/a.txt"),
+        ("file://localhost/c|/dir/a.txt", "c:/dir/a.txt"),
+        ("file://localhost/dir:/a.txt", "/dir:/a.txt"),
+    ],
+)
+def test_windows_drive(monkeypatch, uri, expected):
+    monkeypatch.setattr(filetransport, "_WINDOWS", True)
+    assert _resolved(uri) == expected
+
+
+def test_no_drive_on_other_platforms(monkeypatch):
+    monkeypatch.setattr(filetransport, "_WINDOWS", False)
+    assert _resolved("file://localhost/C:/dir/a.txt") == "/C:/dir/a.txt"
