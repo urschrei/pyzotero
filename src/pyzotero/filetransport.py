@@ -2,6 +2,11 @@
 # The async client and transport have been removed. Tests for this module are in
 # tests/test_filetransport.py
 # https://github.com/nuno-andre/httpx2-file
+#
+# The original changes httpx.URL so that a file:/// URI without a host is
+# absolute. This version does not change httpx2. A direct request must use a
+# host, for example file://localhost/path. Pyzotero gets file URIs only from
+# redirects, and httpx2 adds the request host to these.
 
 
 # The license and copyright notice are reproduced below
@@ -45,20 +50,7 @@ from httpx2 import (
 from httpx2 import (
     Client as _Client,
 )
-from httpx2._utils import URLPattern
 
-
-# monkey patch to fix httpx2 URL parsing
-def is_relative_url(self):
-    return not (self._uri_reference.scheme or self._uri_reference.host)
-
-
-def is_absolute_url(self):
-    return not self.is_relative_url
-
-
-httpx2.URL.is_relative_url = property(is_relative_url)
-httpx2.URL.is_absolute_url = property(is_absolute_url)
 
 # The hosts that refer to this machine. httpx2 copies the host of the request
 # into a redirect to a host-less file:/// URI, so a redirect from the local
@@ -67,7 +59,7 @@ LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})
 
 
 class FileTransport(BaseTransport):
-    def _handle(self, request: Request) -> tuple[int | None, httpx2.Headers]:
+    def _handle(self, request: Request) -> int | None:
         if request.url.host not in LOCAL_HOSTS:
             raise NotImplementedError("Only local paths are allowed")
         if request.method in {"PUT", "DELETE"}:
@@ -76,7 +68,7 @@ class FileTransport(BaseTransport):
             status = 405  # Method Not Allowed
         else:
             status = None
-        return status, request.headers
+        return status
 
     @staticmethod
     def _resolve_path(request: Request) -> Path:
@@ -98,9 +90,11 @@ class FileTransport(BaseTransport):
         )
 
     def handle_request(self, request: Request) -> Response:
-        status, headers = self._handle(request)
+        status = self._handle(request)
+        # Do not copy the request headers: they can contain the API key
+        headers = httpx2.Headers()
         stream = None
-        if not status:
+        if status is None:
             try:
                 content = self._resolve_path(request).read_bytes()
                 status = 200
@@ -116,11 +110,11 @@ class FileTransport(BaseTransport):
 
 class Client(_Client):
     def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.mount("file://", FileTransport())
-
-    def mount(self, protocol: str, transport: BaseTransport) -> None:
-        self._mounts.update({URLPattern(protocol): transport})
+        # httpx2 sorts the mounts from the most specific pattern to the least
+        # specific. If you add a mount after __init__, it comes after a proxy
+        # mount for all://, and the proxy gets the file:// requests.
+        mounts = {"file://": FileTransport(), **(kwargs.pop("mounts", None) or {})}
+        super().__init__(mounts=mounts, **kwargs)
 
 
 __all__ = ["Client", "FileTransport"]
