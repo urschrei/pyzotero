@@ -24,7 +24,7 @@ if os.environ.get("READTHEDOCS", "") == "True":
     html_context["READTHEDOCS"] = True
 
 author = "Stephan Hügel"
-current_year = datetime.datetime.now(tz=datetime.timezone.utc).date().year
+current_year = datetime.datetime.now(tz=datetime.UTC).date().year
 
 html_context = {
     "display_github": True,  # Integrate GitHub
