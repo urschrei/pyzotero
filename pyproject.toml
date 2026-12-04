@@ -8,7 +8,7 @@ dependencies = [
     "feedparser >= 6.0.12",
     "bibtexparser>=2.1.0,<3",
     "whenever>=0.10.0",
-    "httpx2>=2.12.0",
+    "httpx2>=2.18.0",
     "pylatexenc>=2.10,<3",
 ]
 authors = [{ name = "Stephan Hügel" }, { email = "urschrei@gmail.com" }]
