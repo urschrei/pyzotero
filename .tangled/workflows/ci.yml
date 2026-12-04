@@ -24,18 +24,6 @@ steps:
   - name: "Run Ruff linter"
     command: "ruff check --verbose"
   
-  # Test with Python 3.9
-  - name: "Test with Python 3.9"
-    command: |
-      uv sync --python 3.9 --all-extras --dev
-      uv run --python 3.9 pytest
-  
-  # Test with Python 3.10
-  - name: "Test with Python 3.10"
-    command: |
-      uv sync --python 3.10 --all-extras --dev
-      uv run --python 3.10 pytest
-  
   # Test with Python 3.11
   - name: "Test with Python 3.11"
     command: |
