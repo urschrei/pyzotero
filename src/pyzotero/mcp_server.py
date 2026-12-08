@@ -64,6 +64,10 @@ _LIBRARY = {"library_id": "0", "library_type": "user"}
 # The local API accepts at most 50 item keys or new items in one request
 BATCH_SIZE = 50
 
+# The form of a Zotero object key. The local API ignores an itemKey filter
+# that contains no key of this form, and returns the whole library.
+ITEM_KEY = re.compile(r"[23456789ABCDEFGHIJKLMNPQRSTUVWXYZ]{8}")
+
 
 def _read_client() -> Any:
     """Return a read-only client for the library that the server uses."""
@@ -610,21 +614,40 @@ def get_annotations(key: str) -> str:
 def export_bibtex(keys: list[str]) -> str:
     """Export items as BibTeX, using Zotero's own BibTeX exporter.
 
+    Item keys have 8 characters, for example "ABCD2345". Citation keys
+    are not item keys: use find_by_citation_key to get the item key.
+
     Args:
         keys: Item keys to export.
 
     Returns:
-        JSON with count and the BibTeX source.
+        JSON with count, the BibTeX source, the keys that are not item keys
+        (invalid), and the item keys that are not in the library (notFound).
 
     """
+    requested = list(dict.fromkeys(keys))
+    valid = [k for k in requested if ITEM_KEY.fullmatch(k)]
+    invalid = [k for k in requested if not ITEM_KEY.fullmatch(k)]
     zot = _read_client()
-    bib = BibTeX.join(
-        [
-            zot.items(itemKey=",".join(chunk), format="bibtex")
-            for chunk in chunks(keys, BATCH_SIZE)
-        ]
+    parts: list[BibTeX] = []
+    found: set[str] = set()
+    for chunk in chunks(valid, BATCH_SIZE):
+        item_keys = ",".join(chunk)
+        parts.append(zot.items(itemKey=item_keys, format="bibtex"))
+        # The BibTeX does not contain the item keys
+        response = zot.items(itemKey=item_keys, format="keys")
+        if isinstance(response, bytes):
+            response = response.decode("utf-8")
+        found.update(response.split())
+    bib = BibTeX.join(parts)
+    return _json(
+        {
+            "count": len(bib.entries),
+            "bibtex": bib.text,
+            "invalid": invalid,
+            "notFound": [k for k in valid if k not in found],
+        }
     )
-    return _json({"count": len(bib.entries), "bibtex": bib.text})
 
 
 # Item types that are never duplicates of a bibliographic record
