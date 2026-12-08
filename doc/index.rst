@@ -378,7 +378,7 @@ Zotero Library Tools
    * - ``get_annotations``
      - Get the highlights, comments and other annotations made in Zotero's reader, for an item or one attachment
    * - ``export_bibtex``
-     - Export items as BibTeX, using Zotero's own exporter
+     - Export items as BibTeX, using Zotero's own exporter. Reports keys that are not item keys, and item keys that are not in the library
    * - ``find_duplicates``
      - Find probable duplicates: items with the same DOI, or the same type, title and year
    * - ``find_by_citation_key``

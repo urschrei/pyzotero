@@ -805,41 +805,99 @@ class TestGetAnnotations:
 
 
 class TestExportBibtex:
-    def test_export_chunks_keys_and_dumps(self, mock_zot):
+    ALPHABET = "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ"
+
+    @classmethod
+    def _key(cls, i):
+        return f"ITEMAA{cls.ALPHABET[i // 33]}{cls.ALPHABET[i % 33]}"
+
+    @staticmethod
+    def _library(mock_zot, text, library):
+        """Make items() answer for the item keys in library only."""
         from pyzotero import BibTeX
 
         def fake_items(**kwargs):
-            return BibTeX(
-                "".join(
-                    f"@article{{{k},\n  title = {{T {k}}},\n}}\n"
-                    for k in kwargs["itemKey"].split(",")
-                )
-            )
+            keys = [k for k in kwargs["itemKey"].split(",") if k in library]
+            if kwargs["format"] == "keys":
+                return "\n".join(keys).encode("utf-8")
+            return BibTeX("".join(text(k) for k in keys))
 
         mock_zot.items.side_effect = fake_items
-        keys = [f"K{i}" for i in range(51)]
+
+    def _bibtex_calls(self, mock_zot):
+        return [
+            c[1]["itemKey"]
+            for c in mock_zot.items.call_args_list
+            if c[1]["format"] == "bibtex"
+        ]
+
+    def test_export_chunks_keys_and_dumps(self, mock_zot):
+        keys = [self._key(i) for i in range(51)]
+        self._library(
+            mock_zot, lambda k: f"@article{{{k},\n  title = {{T {k}}},\n}}\n", keys
+        )
         result = json.loads(mcp_server.export_bibtex(keys))
         assert result["count"] == 51
-        assert mock_zot.items.call_count == 2
-        assert mock_zot.items.call_args_list[0][1]["format"] == "bibtex"
-        assert "@article{K50," in result["bibtex"]
+        assert len(self._bibtex_calls(mock_zot)) == 2
+        assert f"@article{{{keys[50]}," in result["bibtex"]
+        assert result["invalid"] == []
+        assert result["notFound"] == []
 
     def test_export_keeps_zotero_text(self, mock_zot):
         """The export is the text that Zotero sends, joined across chunks"""
-        from pyzotero import BibTeX
-
-        mock_zot.items.side_effect = lambda **kwargs: BibTeX(
-            "".join(
-                f"\n@article{{{k},\n\ttitle = {{T\u00e9 {k}}},\n}}\n"
-                for k in kwargs["itemKey"].split(",")
-            )
+        self._library(
+            mock_zot,
+            lambda k: f"\n@article{{{k},\n\ttitle = {{T\u00e9 {k}}},\n}}\n",
+            ["ABCD2345", "WXYZ6789"],
         )
-        result = json.loads(mcp_server.export_bibtex(["A1", "B2"]))
+        result = json.loads(mcp_server.export_bibtex(["ABCD2345", "WXYZ6789"]))
         assert result["count"] == 2
         assert (
             result["bibtex"]
-            == "@article{A1,\n\ttitle = {T\u00e9 A1},\n}\n\n@article{B2,\n\ttitle = {T\u00e9 B2},\n}"
+            == "@article{ABCD2345,\n\ttitle = {T\u00e9 ABCD2345},\n}\n\n"
+            "@article{WXYZ6789,\n\ttitle = {T\u00e9 WXYZ6789},\n}"
         )
+
+    def test_invalid_keys_are_not_sent(self, mock_zot):
+        """The local API returns the whole library for an itemKey filter
+        that contains no valid key"""
+        self._library(mock_zot, lambda k: f"@misc{{{k},}}\n", ["ABCD2345"])
+        result = json.loads(
+            mcp_server.export_bibtex(["smithTitle2024a", "ABCD2345", "abcd2345"])
+        )
+        assert self._bibtex_calls(mock_zot) == ["ABCD2345"]
+        assert result["count"] == 1
+        assert result["invalid"] == ["smithTitle2024a", "abcd2345"]
+        assert result["notFound"] == []
+
+    def test_no_request_without_valid_keys(self, mock_zot):
+        result = json.loads(mcp_server.export_bibtex(["smithTitle2024a"]))
+        assert mock_zot.items.call_count == 0
+        assert result == {
+            "count": 0,
+            "bibtex": "",
+            "invalid": ["smithTitle2024a"],
+            "notFound": [],
+        }
+
+    def test_reports_keys_not_in_library(self, mock_zot):
+        self._library(mock_zot, lambda k: f"@misc{{{k},}}\n", ["ABCD2345"])
+        result = json.loads(mcp_server.export_bibtex(["ABCD2345", "ZZZZZZZZ"]))
+        assert result["count"] == 1
+        assert result["notFound"] == ["ZZZZZZZZ"]
+
+    def test_count_includes_entries_with_repeated_fields(self, mock_zot):
+        """Zotero writes one annote field for each note"""
+        self._library(
+            mock_zot,
+            lambda k: (
+                f"@article{{{k},\n\ttitle = {{T}},\n\tannote = {{a}},\n"
+                "\tannote = {b},\n}\n"
+            ),
+            ["ABCD2345"],
+        )
+        result = json.loads(mcp_server.export_bibtex(["ABCD2345"]))
+        assert result["count"] == 1
 
 
 class TestNoteHTML:
