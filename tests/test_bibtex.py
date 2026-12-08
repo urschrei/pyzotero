@@ -141,3 +141,31 @@ def test_source_month_macro_replaces_default():
 def test_parse_resolves_string_macros():
     entries = BibTeX('@string{nat = "Nature"}\n@article{K, journal = nat}').entries
     assert entries[0]["journal"] == "Nature"
+
+
+def test_parse_keeps_first_value_of_repeated_field():
+    entries = BibTeX(
+        '@string{nat = "Nature"}\n'
+        "@article{K,\n\ttitle = {T},\n\tannote = {first},\n\tannote = {second},\n"
+        "\tjournal = nat,\n\tmonth = may,\n}"
+    ).entries
+    assert entries == [
+        {
+            "ID": "K",
+            "ENTRYTYPE": "article",
+            "title": "T",
+            "annote": "first",
+            "journal": "Nature",
+            "month": "May",
+        }
+    ]
+
+
+def test_parse_keeps_duplicate_key_with_repeated_field():
+    entries = BibTeX(
+        "@misc{K, title = {A}}\n@misc{K, title = {B}, note = {x}, note = {y}}"
+    ).entries
+    assert entries == [
+        {"ID": "K", "ENTRYTYPE": "misc", "title": "A"},
+        {"ID": "K", "ENTRYTYPE": "misc", "title": "B", "note": "x"},
+    ]
