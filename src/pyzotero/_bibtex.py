@@ -11,7 +11,7 @@ from bibtexparser.middlewares import (
     NormalizeFieldKeys,
     default_parse_stack,
 )
-from bibtexparser.model import DuplicateBlockKeyBlock, Entry
+from bibtexparser.model import DuplicateBlockKeyBlock, DuplicateFieldKeyBlock, Entry
 
 
 def parse_bibtex(text: str) -> list[dict[str, str]]:
@@ -20,7 +20,9 @@ def parse_bibtex(text: str) -> list[dict[str, str]]:
     Each entry is a dict of its fields, with the citation key in ``ID`` and the
     entry type in ``ENTRYTYPE``. Field names are in lower case. A month macro
     or number becomes the full month name. An entry with the same key as an
-    earlier entry is kept.
+    earlier entry is kept. If an entry has a field more than once, such as the
+    ``annote`` field that Zotero writes for each note, the first value is kept,
+    as BibTeX does.
     """
     library = bibtexparser.parse_string(
         text,
@@ -43,7 +45,23 @@ def parse_bibtex(text: str) -> list[dict[str, str]]:
             # bibtexparser does not apply the parse stack to a duplicate.
             # Parse the duplicate again, with the string definitions.
             entries.extend(parse_bibtex(strings + block.ignore_error_block.raw))
+        elif isinstance(block, DuplicateFieldKeyBlock) and isinstance(
+            block.ignore_error_block, Entry
+        ):
+            # Parse the entry again without the later values of each field.
+            entries.extend(
+                parse_bibtex(strings + _first_fields(block.ignore_error_block))
+            )
     return entries
+
+
+def _first_fields(entry: Entry) -> str:
+    """Return BibTeX source for an entry, with the first value of each field."""
+    fields: dict[str, str] = {}
+    for field in entry.fields:
+        fields.setdefault(field.key, f"{field.key} = {field.value}")
+    body = ",\n".join([entry.key, *fields.values()])
+    return f"@{entry.entry_type}{{{body}\n}}\n"
 
 
 @dataclass(frozen=True)
