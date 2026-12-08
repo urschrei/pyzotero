@@ -219,6 +219,10 @@ class TestGetItem:
         result = json.loads(mcp_server.get_item(key="NOTFOUND"))
         assert "error" in result
 
+    def test_get_item_key_in_lower_case(self, mock_zot):
+        mcp_server.get_item(key=" abcd2345 ")
+        mock_zot.item.assert_called_once_with("ABCD2345")
+
 
 class TestListCollections:
     def test_list_collections(self, mock_zot):
@@ -479,6 +483,16 @@ class TestWriteGating:
 
 
 class TestWriteTools:
+    def test_update_item_keys_in_lower_case(self, write_tools, write_zot):
+        result = json.loads(
+            write_tools["update_item"]("abc123", {"parentItem": "par12345"})
+        )
+        assert result["updated"] == "ABC123"
+        write_zot.item.assert_called_once_with("ABC123")
+        assert write_zot.update_item.call_args[0][0]["data"]["parentItem"] == (
+            "PAR12345"
+        )
+
     def test_create_item_builds_payload(self, write_tools, write_zot):
         result = json.loads(
             write_tools["create_item"](
@@ -862,12 +876,10 @@ class TestExportBibtex:
         """The local API returns the whole library for an itemKey filter
         that contains no valid key"""
         self._library(mock_zot, lambda k: f"@misc{{{k},}}\n", ["ABCD2345"])
-        result = json.loads(
-            mcp_server.export_bibtex(["smithTitle2024a", "ABCD2345", "abcd2345"])
-        )
+        result = json.loads(mcp_server.export_bibtex(["smithTitle2024a", "ABCD2345"]))
         assert self._bibtex_calls(mock_zot) == ["ABCD2345"]
         assert result["count"] == 1
-        assert result["invalid"] == ["smithTitle2024a", "abcd2345"]
+        assert result["invalid"] == ["smithTitle2024a"]
         assert result["notFound"] == []
 
     def test_no_request_without_valid_keys(self, mock_zot):
@@ -885,6 +897,17 @@ class TestExportBibtex:
         result = json.loads(mcp_server.export_bibtex(["ABCD2345", "ZZZZZZZZ"]))
         assert result["count"] == 1
         assert result["notFound"] == ["ZZZZZZZZ"]
+
+    def test_keys_in_lower_case(self, mock_zot):
+        """Keys are sent in upper case, and reported as they were given"""
+        self._library(mock_zot, lambda k: f"@misc{{{k},}}\n", ["ABCD2345"])
+        result = json.loads(
+            mcp_server.export_bibtex(["abcd2345", "ABCD2345", "zzzzzzzz", "smith2020"])
+        )
+        assert self._bibtex_calls(mock_zot) == ["ABCD2345,ZZZZZZZZ"]
+        assert result["count"] == 1
+        assert result["invalid"] == ["smith2020"]
+        assert result["notFound"] == ["zzzzzzzz"]
 
     def test_count_includes_entries_with_repeated_fields(self, mock_zot):
         """Zotero writes one annote field for each note"""
@@ -1251,6 +1274,7 @@ class TestCollectionResolution:
             ("to read", "READ0001"),
             ("Physics/Quantum", "QUAN0001"),
             ("/chemistry/quantum/", "QUAN0002"),
+            (" chem0001 ", "CHEM0001"),
         ],
     )
     def test_resolves(self, zot, spec, key):
@@ -1444,6 +1468,15 @@ class TestMergeItems:
         result = json.loads(write_tools["merge_items"]("KEEP", ["KEEP"]))
         assert "not including keep_key" in result["error"]
 
+    def test_keep_key_not_a_duplicate_in_lower_case(self, write_tools, dups):
+        result = json.loads(write_tools["merge_items"]("KEEP", ["keep"]))
+        assert "not including keep_key" in result["error"]
+
+    def test_keys_in_lower_case(self, write_tools, dups):
+        result = json.loads(write_tools["merge_items"]("keep", ["dup1"]))
+        assert result["keep"]["key"] == "KEEP"
+        assert [d["key"] for d in result["trash"]] == ["DUP1"]
+
 
 class TestSetRelated:
     @pytest.fixture
@@ -1488,6 +1521,14 @@ class TestSetRelated:
     def test_self_link_refused(self, write_tools, pair):
         result = json.loads(write_tools["set_related"]("AAA", link=["AAA"]))
         assert "itself" in result["error"]
+
+    def test_self_link_in_lower_case_refused(self, write_tools, pair):
+        result = json.loads(write_tools["set_related"]("AAA", link=["aaa"]))
+        assert "itself" in result["error"]
+
+    def test_keys_in_lower_case(self, write_tools, pair):
+        result = json.loads(write_tools["set_related"]("aaa", link=["bbb"]))
+        assert result == {"key": "AAA", "related": ["BBB"]}
 
 
 # Open-access PDFs for add_by_identifier
