@@ -69,6 +69,16 @@ BATCH_SIZE = 50
 ITEM_KEY = re.compile(r"[23456789ABCDEFGHIJKLMNPQRSTUVWXYZ]{8}")
 
 
+def _normalise_key(key: str) -> str:
+    """Return an item or collection key in upper case, without spaces.
+
+    Zotero makes keys only from upper-case letters and digits, and the API
+    compares keys with case. A key in a different case can only be a valid
+    key with its case changed.
+    """
+    return key.strip().upper()
+
+
 def _read_client() -> Any:
     """Return a read-only client for the library that the server uses."""
     return get_zotero_client(**_LIBRARY)
@@ -93,7 +103,7 @@ def _resolve_collections(zot: Any, specs: list[str] | None) -> list[str]:
     """Resolve collection keys, names or "parent/child" paths to keys.
 
     A key is matched first, then a full path, then a name, each exactly and
-    then ignoring case.
+    then ignoring case. Last, a key is matched in a different case.
 
     Raises:
         ValueError: a spec matches no collection, or more than one.
@@ -117,6 +127,8 @@ def _resolve_collections(zot: Any, specs: list[str] | None) -> list[str]:
                     break
             if matches:
                 break
+        if not matches and _normalise_key(spec) in paths:
+            matches = [_normalise_key(spec)]
         if len(matches) > 1:
             options = ", ".join(f"{paths[k][1]} ({k})" for k in matches)
             msg = f"Collection {raw!r} is ambiguous; give a path or key: {options}"
@@ -330,6 +342,7 @@ def get_item(key: str) -> str:
         JSON with the full item data.
 
     """
+    key = _normalise_key(key)
     zot = _read_client()
     result = zot.item(key)
     if not result:
@@ -349,6 +362,7 @@ def get_children(key: str) -> str:
         JSON array of child items.
 
     """
+    key = _normalise_key(key)
     zot = _read_client()
     results = zot.children(key)
     return _json(results)
@@ -441,6 +455,7 @@ def get_fulltext(key: str) -> str:
         JSON with content, indexedPages, and totalPages.
 
     """
+    key = _normalise_key(key)
     zot = _read_client()
     result = zot.fulltext_item(key)
     if not result:
@@ -523,6 +538,7 @@ def get_notes(key: str = "", query: str = "", limit: int = 25) -> str:
         JSON with count and notes list (key, parentItem, text, tags).
 
     """
+    key = _normalise_key(key)
     zot = _read_client()
     if key:
         children = zot.everything(zot.children(key))
@@ -562,6 +578,7 @@ def get_annotations(key: str) -> str:
         tags).
 
     """
+    key = _normalise_key(key)
     zot = _read_client()
     item = zot.item(key)
     if item.get("data", {}).get("itemType") == "attachment":
@@ -625,9 +642,12 @@ def export_bibtex(keys: list[str]) -> str:
         (invalid), and the item keys that are not in the library (notFound).
 
     """
-    requested = list(dict.fromkeys(keys))
+    # Map each normalised key to the key as given, for the report
+    requested: dict[str, str] = {}
+    for key in keys:
+        requested.setdefault(_normalise_key(key), key)
     valid = [k for k in requested if ITEM_KEY.fullmatch(k)]
-    invalid = [k for k in requested if not ITEM_KEY.fullmatch(k)]
+    invalid = [given for k, given in requested.items() if not ITEM_KEY.fullmatch(k)]
     zot = _read_client()
     parts: list[BibTeX] = []
     found: set[str] = set()
@@ -645,7 +665,7 @@ def export_bibtex(keys: list[str]) -> str:
             "count": len(bib.entries),
             "bibtex": bib.text,
             "invalid": invalid,
-            "notFound": [k for k in valid if k not in found],
+            "notFound": [requested[k] for k in valid if k not in found],
         }
     )
 
@@ -1001,6 +1021,9 @@ def _register_item_tools(add: AddTool) -> None:
             JSON confirming the key and the fields written.
 
         """
+        key = _normalise_key(key)
+        if isinstance(fields.get("parentItem"), str):
+            fields = {**fields, "parentItem": _normalise_key(fields["parentItem"])}
         zot = _write_client()
         item = zot.item(key)
         item["data"].update(fields)
@@ -1018,6 +1041,7 @@ def _register_item_tools(add: AddTool) -> None:
             JSON confirming the key and the item's full tag list.
 
         """
+        key = _normalise_key(key)
         zot = _write_client()
         zot.add_tags(zot.item(key), *tags)
         return _json(
@@ -1064,6 +1088,7 @@ def _register_collection_tools(add: AddTool) -> None:
             JSON confirming the item and collection.
 
         """
+        item_key = _normalise_key(item_key)
         zot = _write_client()
         collection_key = _resolve_collection(zot, collection_key)
         zot.addto_collection(collection_key, zot.item(item_key))
@@ -1084,6 +1109,7 @@ def _register_collection_tools(add: AddTool) -> None:
             JSON confirming the item and collection.
 
         """
+        item_key = _normalise_key(item_key)
         zot = _write_client()
         collection_key = _resolve_collection(zot, collection_key)
         zot.deletefrom_collection(collection_key, zot.item(item_key))
@@ -1110,6 +1136,7 @@ def _register_collection_tools(add: AddTool) -> None:
             JSON confirming the item, the source and the destination.
 
         """
+        item_key = _normalise_key(item_key)
         zot = _write_client()
         from_collection_key, to_collection_key = _resolve_collections(
             zot, [from_collection_key, to_collection_key]
@@ -1256,6 +1283,7 @@ def _register_attachment_tools(add: AddTool) -> None:
         if not path.is_file():
             msg = f"No file at {file_path}"
             raise FileNotFoundError(msg)
+        item_key = _normalise_key(item_key)
         return _json(_attach_file(_write_client(), item_key, path, title))
 
     add(add_attachment)
@@ -1288,6 +1316,7 @@ def _register_note_tools(add: AddTool) -> None:
             JSON with the created note's key, or the server's rejection reason.
 
         """
+        parent_key = _normalise_key(parent_key)
         if parent_key and collections:
             msg = "A child note cannot be filed in collections; its parent is"
             raise ValueError(msg)
@@ -1321,6 +1350,7 @@ def _register_note_tools(add: AddTool) -> None:
             JSON confirming the key.
 
         """
+        key = _normalise_key(key)
         zot = _write_client()
         item = zot.item(key)
         if item["data"].get("itemType") != "note":
@@ -1816,6 +1846,8 @@ def _register_maintenance_tools(add: AddTool) -> None:
             JSON with the plan, and whether it was carried out.
 
         """
+        keep_key = _normalise_key(keep_key)
+        duplicate_keys = [_normalise_key(k) for k in duplicate_keys]
         if not duplicate_keys or keep_key in duplicate_keys:
             msg = "Give one or more duplicate keys, not including keep_key"
             raise ValueError(msg)
@@ -1859,7 +1891,9 @@ def _register_maintenance_tools(add: AddTool) -> None:
             JSON with the item's related item keys after the change.
 
         """
-        link, unlink = link or [], unlink or []
+        key = _normalise_key(key)
+        link = [_normalise_key(k) for k in link or []]
+        unlink = [_normalise_key(k) for k in unlink or []]
         if not link and not unlink:
             msg = "Give items to link or to unlink"
             raise ValueError(msg)
@@ -1910,6 +1944,7 @@ def _register_delete_tools(add: AddTool) -> None:
             JSON confirming the deleted key.
 
         """
+        key = _normalise_key(key)
         zot = _write_client()
         zot.delete_item(zot.item(key))
         return _json({"deleted": key})

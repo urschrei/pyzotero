@@ -322,6 +322,8 @@ The ``pyzotero-mcp`` command starts an `MCP <https://modelcontextprotocol.io>`_ 
 
 The server is read-only unless it is started with ``--enable-writes``.
 
+The tools accept item and collection keys in any case, and convert them to upper case.
+
 Claude Desktop Configuration
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
