@@ -1712,14 +1712,14 @@ def _merge_plan(
             None,
         )
     have_tags = {t["tag"] for t in data.get("tags", [])}
-    tags = list(
-        dict.fromkeys(
-            t["tag"]
-            for d in duplicates
-            for t in d["data"].get("tags", [])
-            if t["tag"] not in have_tags
-        )
-    )
+    # Automatic tags have "type": 1. If the duplicates disagree, the manual
+    # tag is kept.
+    tags: dict[str, dict[str, Any]] = {}
+    for dup in duplicates:
+        for tag in dup["data"].get("tags", []):
+            name = tag["tag"]
+            if name not in have_tags and (name not in tags or not tag.get("type")):
+                tags[name] = tag
     have_colls = set(data.get("collections", []))
     collections = list(
         dict.fromkeys(
@@ -1749,7 +1749,7 @@ def _merge_plan(
     return {
         "fields": fields,
         "creators": creators,
-        "tags": tags,
+        "tags": list(tags.values()),
         "collections": collections,
         "relations": relations,
         "children": [c["key"] for c in children],
@@ -1791,7 +1791,7 @@ def _apply_merge(
     data.update(plan["fields"])
     if plan["creators"]:
         data["creators"] = plan["creators"]
-    data["tags"] = data.get("tags", []) + [{"tag": t} for t in plan["tags"]]
+    data["tags"] = data.get("tags", []) + plan["tags"]
     data["collections"] = data.get("collections", []) + plan["collections"]
     data["relations"] = plan["relations"]
     zot.update_item(item)
@@ -1867,7 +1867,7 @@ def _register_maintenance_tools(add: AddTool) -> None:
             "trash": [_item_summary(d) for d in duplicates],
             "fillFields": plan["fields"],
             "addCreators": bool(plan["creators"]),
-            "addTags": plan["tags"],
+            "addTags": [t["tag"] for t in plan["tags"]],
             "addCollections": plan["collections"],
             "moveChildren": plan["children"],
             "merged": False,

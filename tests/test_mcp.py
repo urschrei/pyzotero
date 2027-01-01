@@ -1448,6 +1448,24 @@ class TestMergeItems:
         assert dups["NOTE"]["data"]["parentItem"] == "KEEP"
         assert dups["DUP1"]["data"]["deleted"] is True
 
+    def test_automatic_tags_stay_automatic(self, write_tools, dups):
+        dups["DUP1"]["data"]["tags"] = [
+            {"tag": "a", "type": 1},
+            {"tag": "b", "type": 1},
+            {"tag": "c", "type": 1},
+        ]
+        dups["DUP2"] = _record("DUP2", "Paper", tags=[{"tag": "c"}])
+        result = json.loads(
+            write_tools["merge_items"]("KEEP", ["DUP1", "DUP2"], confirm=True)
+        )
+        assert result["addTags"] == ["b", "c"]
+        # "a" is manual on the kept item, and "c" is manual on one duplicate
+        assert dups["KEEP"]["data"]["tags"] == [
+            {"tag": "a"},
+            {"tag": "b", "type": 1},
+            {"tag": "c"},
+        ]
+
     def test_unsigned_library_omits_replaces(self, write_tools, dups):
         for item in dups.values():
             item["library"] = {"type": "user", "id": 0}
